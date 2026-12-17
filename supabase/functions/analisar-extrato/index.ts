@@ -249,8 +249,10 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       // generationConfig para leitura de PDF/inlineData sem resposta vazia:
       // thinkingBudget 0 desliga o raciocínio interno (antes a resposta saía
       // inteira em partes "thought"), teto de 8192 tokens de saída e JSON puro.
+      // "generationConfig" é a continuação do objeto raiz (sem "{" próprio): o
+      // "}" final fecha o objeto raiz. Com um "{" extra o JSON ficava malformado.
       const geracao =
-        '{"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingBudget":0},"maxOutputTokens":8192}}'
+        '"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingBudget":0},"maxOutputTokens":8192}}'
       const corpoPdf =
         '{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"application/pdf","data":"' +
         pdf_base64 +
