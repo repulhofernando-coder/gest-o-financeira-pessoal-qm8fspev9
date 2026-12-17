@@ -430,7 +430,7 @@ export const aiService = {
     banco: string
     tipo_documento: string
     pdf_base64?: string
-  }): Promise<{ lancamentos: any[] } & SaldosLimitesExtrato> {
+  }): Promise<{ lancamentos: any[]; diagnostico_ia?: string } & SaldosLimitesExtrato> {
     let data, error
     try {
       const resp = await db.functions.invoke('analisar-extrato', { body: params })

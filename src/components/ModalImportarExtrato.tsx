@@ -239,12 +239,15 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
         limitesIA.length > 0
 
       if (!leuConteudo) {
+        const base = pdfBase64
+          ? 'Não foi possível ler o conteúdo do PDF: nenhuma transação, saldo ou limite foi identificado. ' +
+            'Verifique se o arquivo é um extrato válido e legível, ou envie os dados em CSV ou Excel.'
+          : 'Não foi possível ler o conteúdo do arquivo: nenhuma transação, saldo ou limite foi identificado. ' +
+            'Verifique se a planilha/CSV contém o extrato (lançamentos com data, descrição e valor).'
+        // Diagnóstico da edge function (por que a IA devolveu seções vazias —
+        // ex.: resposta truncada, com trecho bruto) entra junto no banner.
         throw new Error(
-          pdfBase64
-            ? 'Não foi possível ler o conteúdo do PDF: nenhuma transação, saldo ou limite foi identificado. ' +
-                'Verifique se o arquivo é um extrato válido e legível, ou envie os dados em CSV ou Excel.'
-            : 'Não foi possível ler o conteúdo do arquivo: nenhuma transação, saldo ou limite foi identificado. ' +
-                'Verifique se a planilha/CSV contém o extrato (lançamentos com data, descrição e valor).',
+          res.diagnostico_ia ? `${base} Diagnóstico da IA: ${res.diagnostico_ia}` : base,
         )
       }
 

@@ -11,6 +11,12 @@ const MAX_PDF_BASE64_CHARS = 6_000_000
 // JSON do corpo = Base64 (até ~5,5M chars) + texto do extrato + prompt: margem p/ 8 MB
 const MAX_CORPO_BYTES = 8 * 1024 * 1024
 
+// Limite do texto de planilha (CSV/Excel) enviado ao Gemini. Extratos grandes do
+// Itaú com muitos meses ultrapassavam o teto antigo de 45.000 chars e perdiam
+// lançamentos silenciosamente; 400.000 chars ≈ 100k tokens de entrada, bem
+// dentro do contexto do gemini-3.5-flash-lite (1M tokens).
+const MAX_TEXTO_PLANILHA_CHARS = 400_000
+
 interface ExtratoRequest {
   texto: string
   banco: 'Itaú' | 'Nubank' | string
@@ -85,6 +91,20 @@ Deno.serve(async (req: Request) => {
       return jsonErro(
         'O arquivo PDF é muito grande para análise (limite de 4 MB). Gere um extrato menor (menos meses/páginas) ou envie os dados em CSV ou Excel.',
       )
+    }
+
+    // Truncamento do texto de planilha: agora com teto maior e AVISO explícito
+    // (antes cortava em silêncio em 45.000 chars e o usuário perdia lançamentos).
+    let textoPlanilha = temTexto ? texto : ''
+    let avisoTruncamento = ''
+    if (textoPlanilha.length > MAX_TEXTO_PLANILHA_CHARS) {
+      const totalOriginal = textoPlanilha.length
+      textoPlanilha = textoPlanilha.slice(0, MAX_TEXTO_PLANILHA_CHARS)
+      avisoTruncamento =
+        `O texto do extrato excedeu ${MAX_TEXTO_PLANILHA_CHARS} caracteres e foi truncado ` +
+        `(${totalOriginal} no total): lançamentos após esse ponto podem não ter sido analisados. ` +
+        'Prefira um extrato com menos meses ou envie em partes.'
+      console.warn('Texto do extrato truncado:', totalOriginal, '->', MAX_TEXTO_PLANILHA_CHARS)
     }
 
     const anoCorrente = new Date().getFullYear()
@@ -191,10 +211,15 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
     const usarPdf = !!pdf_base64 && provedor !== 'openai'
     const trechoExtrato = usarPdf
       ? 'O extrato está anexado como arquivo PDF. Leia o documento inteiro.'
-      : `Texto bruto do extrato:\n"""\n${texto.slice(0, 45000)}\n"""`
+      : `Texto bruto do extrato:\n"""\n${textoPlanilha}\n"""`
     const userPrompt = `Banco: ${banco}\nTipo de Documento: ${tipo_documento}\n\n${trechoExtrato}`
 
     let rawOutput = ''
+    // Diagnóstico do provedor (trecho bruto + finishReason), preenchido nos dois
+    // caminhos — usado quando a análise vem vazia para o usuário ver O QUE a IA
+    // respondeu no banner, em vez de apenas "nada foi identificado".
+    let trechoProvedor = ''
+    let finishReasonProvedor = ''
 
     if (provedor === 'openai') {
       const resultado = await fetchComRetry(
@@ -226,6 +251,8 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       const openAiData = resultado.data as {
         choices?: Array<{ finish_reason?: string; message?: { content?: string } }>
       }
+      finishReasonProvedor = openAiData.choices?.[0]?.finish_reason ?? ''
+      trechoProvedor = (openAiData.choices?.[0]?.message?.content ?? '').slice(0, 300)
       rawOutput = openAiData.choices?.[0]?.message?.content ?? ''
       if (!rawOutput.trim()) {
         console.error('OpenAI: resposta sem conteúdo (status', resultado.status, ')')
@@ -252,11 +279,12 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       // "Request contains an invalid argument" — sobretudo com entrada
       // multimodal/PDF). MINIMAL usa o mínimo de raciocínio interno e é o
       // default do gemini-3.5-flash-lite para extração de documentos; teto de
-      // 8192 tokens de saída e JSON puro.
+      // 65.536 tokens de saída (o teto antigo de 8192 truncava o JSON em
+      // extratos grandes) e JSON puro.
       // "generationConfig" é a continuação do objeto raiz (sem "{" próprio): o
       // "}" final fecha o objeto raiz. Com um "{" extra o JSON ficava malformado.
       const geracao =
-        '"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingLevel":"MINIMAL"},"maxOutputTokens":8192}}'
+        '"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingLevel":"MINIMAL"},"maxOutputTokens":65536}}'
       const corpoPdf =
         '{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"application/pdf","data":"' +
         pdf_base64 +
@@ -293,6 +321,8 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       // fallback — o JSON pode ter sido devolvido inteiro como raciocínio.
       const extracao = extrairTextoGeminiRobusto(geminiData)
       rawOutput = extracao.texto
+      finishReasonProvedor = geminiRes?.finishReason ?? ''
+      trechoProvedor = trechoBrutoResposta(resultado.data)
       if (!rawOutput.trim()) {
         const motivo = geminiRes?.finishReason || 'sem conteúdo'
         const trecho = trechoBrutoResposta(resultado.data)
@@ -330,6 +360,39 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       posicao_consolidada?: any
       limites?: any[]
     } = parseIA.valor
+
+    // Diagnóstico de análise vazia: o JSON parseou mas NENHUMA seção esperada
+    // veio — o modelo respondeu algo (não vazio), porém sem transações, saldos
+    // ou limites. Exemplo real: resposta cortada em MAX_TOKENS, em que o parser
+    // recupera um objeto interno balanceado sem as chaves esperadas. Nesse caso
+    // devolvemos ERRO com o trecho bruto (em vez de "sucesso" com 0 lançamentos,
+    // que o frontend transformava no banner genérico "nada foi identificado").
+    const temTransacoes = Array.isArray(parsed.transacoes) || Array.isArray(parsed.lancamentos)
+    const temPosicao =
+      parsed.posicao_consolidada !== null && parsed.posicao_consolidada !== undefined
+    const temLimites = Array.isArray(parsed.limites)
+    if (!temTransacoes && !temPosicao && !temLimites) {
+      const motivo =
+        finishReasonProvedor && finishReasonProvedor !== 'STOP' ? finishReasonProvedor : ''
+      console.error(
+        'IA respondeu JSON sem as seções esperadas. finishReason:',
+        motivo || 'STOP',
+        '| bruto (trecho):',
+        rawOutput.slice(0, 300),
+      )
+      const partes: string[] = [
+        'A IA respondeu, mas o conteúdo retornado não contém transações, saldos ou limites.',
+      ]
+      if (motivo === 'MAX_TOKENS') {
+        partes.push(
+          'A resposta foi cortada por limite de tokens — tente um extrato com menos meses/páginas.',
+        )
+      }
+      partes.push(
+        `Verifique se o arquivo é um extrato válido e legível, ou envie os dados em CSV ou Excel. Resposta recebida (início): "${rawOutput.slice(0, 300)}"`,
+      )
+      return jsonErro(partes.join(' '))
+    }
 
     // Normalização: transações (aceita "lancamentos" legado)
     const lancamentos = Array.isArray(parsed.transacoes)
@@ -371,14 +434,41 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
           }))
       : []
 
-    return new Response(
-      JSON.stringify({
-        lancamentos,
-        posicao_consolidada: posicaoConsolidada,
-        limites,
-      }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-    )
+    // Diagnóstico para o banner do frontend: quando TODAS as seções vêm vazias
+    // (JSON correto, mas a IA não identificou nada) OU quando o texto da
+    // planilha foi truncado, a resposta de sucesso carrega `diagnostico_ia` —
+    // o frontend exibe no banner vermelho o motivo/trecho bruto em vez da
+    // mensagem genérica "nada foi identificado".
+    const conteudoVazio =
+      (!Array.isArray(lancamentos) || lancamentos.length === 0) &&
+      (!posicaoConsolidada ||
+        (posicaoConsolidada.saldo_conta_corrente === null &&
+          posicaoConsolidada.saldo_conta_corrente !== 0 &&
+          (!Array.isArray(posicaoConsolidada.aplicacoes) ||
+            posicaoConsolidada.aplicacoes.length === 0))) &&
+      (!Array.isArray(limites) || limites.length === 0)
+
+    const payload: Record<string, unknown> = {
+      lancamentos,
+      posicao_consolidada: posicaoConsolidada,
+      limites,
+    }
+    if (avisoTruncamento) {
+      payload.diagnostico_ia = avisoTruncamento
+    }
+    if (conteudoVazio) {
+      const motivo =
+        finishReasonProvedor && finishReasonProvedor !== 'STOP'
+          ? ` (motivo: ${finishReasonProvedor})`
+          : ''
+      payload.diagnostico_ia =
+        `A IA não identificou transações, saldos ou limites no arquivo${motivo}. ` +
+        `Resposta recebida (início): "${trechoProvedor || rawOutput.slice(0, 300)}"`
+    }
+
+    return new Response(JSON.stringify(payload), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
   } catch (error: any) {
     console.error('Erro na edge function analisar-extrato:', error)
     return jsonErro(error?.message || 'Erro interno ao processar extrato.')
