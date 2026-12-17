@@ -84,12 +84,36 @@ export function extrairTextoGeminiRobusto(data: RespostaGemini | unknown): Extra
   return { texto: '', fonte: 'vazio' }
 }
 
-/** Trecho bruto (até ~300 chars) da resposta recebida, para diagnóstico no erro. */
+/**
+ * Trecho bruto (até ~300 chars) da resposta recebida, para diagnóstico no erro.
+ * MEMÓRIA: NÃO serializa a resposta inteira (JSON.stringify da resposta completa
+ * do Gemini duplica o payload em memória só para truncar 300 chars). Serializa
+ * apenas campos pequenos/relevantes (finishReason, partes de texto truncadas).
+ */
 export function trechoBrutoResposta(data: unknown, max = 300): string {
   try {
-    const json = JSON.stringify(data)
-    if (!json || json === 'undefined') return '[resposta não serializável]'
-    return json.slice(0, max)
+    const resposta = data as RespostaGemini & {
+      promptFeedback?: { blockReason?: string }
+    }
+    if (!resposta || typeof resposta !== 'object') return '[resposta não serializável]'
+
+    const pedacos: string[] = []
+    const candidates = Array.isArray(resposta.candidates) ? resposta.candidates : []
+    candidates.slice(0, 2).forEach((cand, i) => {
+      const partes = Array.isArray(cand?.content?.parts) ? cand.content.parts : []
+      const textos = partes
+        .map((p) => (p && typeof p.text === 'string' ? p.text : ''))
+        .filter((t) => t.trim() !== '')
+        .map((t) => (t.length > 120 ? `${t.slice(0, 120)}…` : t))
+      pedacos.push(
+        `candidate[${i}]{finishReason:${cand?.finishReason ?? '—'},parts:[${textos.join(' | ')}]}`,
+      )
+    })
+    if (resposta.promptFeedback?.blockReason) {
+      pedacos.push(`blockReason:${resposta.promptFeedback.blockReason}`)
+    }
+    const trecho = pedacos.join(' ; ')
+    return trecho.slice(0, max)
   } catch {
     return '[resposta não serializável]'
   }

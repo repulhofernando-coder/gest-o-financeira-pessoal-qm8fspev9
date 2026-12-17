@@ -174,10 +174,7 @@ ${JSON.stringify(resumo, null, 2)}`
       }
       rawOutput = openAiData.choices?.[0]?.message?.content ?? ''
       if (!rawOutput.trim()) {
-        console.error(
-          'OpenAI: resposta sem conteúdo. Corpo (trecho):',
-          JSON.stringify(resultado.data).slice(0, 300),
-        )
+        console.error('OpenAI: resposta sem conteúdo (status', resultado.status, ')')
         return jsonErro(
           'A IA (OpenAI) não devolveu conteúdo. Tente novamente; se persistir, troque de provedor em Configurações.',
         )

@@ -4,6 +4,13 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { fetchComRetry, mensagemErroGemini, mensagemErroOpenai } from '../_shared/ia-retry.ts'
 import { extrairTextoGeminiRobusto, parseJsonIA, trechoBrutoResposta } from '../_shared/ia-json.ts'
 
+// Limite de memória: 4 MB de PDF ≈ 5,46M chars em Base64 (margem até 6M).
+// O runtime de Edge Functions do Supabase tem teto de 256 MB; payloads maiores
+// derrubam a function com "not enough compute resources" (WORKER_RESOURCE_LIMIT).
+const MAX_PDF_BASE64_CHARS = 6_000_000
+// JSON do corpo = Base64 (até ~5,5M chars) + texto do extrato + prompt: margem p/ 8 MB
+const MAX_CORPO_BYTES = 8 * 1024 * 1024
+
 interface ExtratoRequest {
   texto: string
   banco: 'Itaú' | 'Nubank' | string
@@ -55,12 +62,29 @@ Deno.serve(async (req: Request) => {
       })
     }
 
+    // MEMÓRIA: verifica o tamanho do corpo ANTES de req.json() materializar
+    // ~27 MB de Base64 + texto em memória — o estouro acontece na leitura.
+    const tamanhoCorpo = Number(req.headers.get('content-length') ?? '0')
+    if (tamanhoCorpo > MAX_CORPO_BYTES) {
+      return jsonErro(
+        'O arquivo enviado é muito grande para análise (limite de 4 MB). Gere um extrato menor (menos meses/páginas) ou envie os dados em CSV ou Excel.',
+      )
+    }
+
     const body: ExtratoRequest = await req.json()
     const { texto, banco, tipo_documento, pdf_base64 } = body
     const temTexto = typeof texto === 'string' && texto.trim().length > 0
 
     if (!temTexto && !pdf_base64) {
       return jsonErro('Nenhum texto de extrato foi fornecido para análise.')
+    }
+
+    // Defesa extra (além do limite aplicado no frontend): PDF em Base64 grande
+    // demais não cabe na memória do runtime junto do payload do Gemini.
+    if (pdf_base64 && pdf_base64.length > MAX_PDF_BASE64_CHARS) {
+      return jsonErro(
+        'O arquivo PDF é muito grande para análise (limite de 4 MB). Gere um extrato menor (menos meses/páginas) ou envie os dados em CSV ou Excel.',
+      )
     }
 
     const anoCorrente = new Date().getFullYear()
@@ -204,10 +228,7 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       }
       rawOutput = openAiData.choices?.[0]?.message?.content ?? ''
       if (!rawOutput.trim()) {
-        console.error(
-          'OpenAI: resposta sem conteúdo. Corpo (trecho):',
-          JSON.stringify(resultado.data).slice(0, 300),
-        )
+        console.error('OpenAI: resposta sem conteúdo (status', resultado.status, ')')
         return jsonErro(
           'A IA (OpenAI) não devolveu conteúdo. Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações.',
         )
@@ -215,30 +236,34 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
     } else {
       // Google Gemini (v1beta). gemini-2.5-flash está deprecado e roteia para gemini-3.5-flash-lite
       // (ativo e com entrada de PDF). Partes: PDF inline (quando houver) + prompt.
-      const partesGemini: Array<Record<string, unknown>> = []
-      if (usarPdf && pdf_base64) {
-        partesGemini.push({ inlineData: { mimeType: 'application/pdf', data: pdf_base64 } })
-      }
-      partesGemini.push({ text: `${systemPrompt}\n\n${userPrompt}` })
+      //
+      // MEMÓRIA: o Base64 do PDF é grande (até ~5,5 MB). Antes, ele era duplicado
+      // várias vezes (objeto em memória + JSON.stringify do corpo + nova
+      // serialização a cada tentativa de retry), estourando o limite de 256 MB
+      // do runtime ("Function failed due to not having enough compute resources").
+      // Agora: o corpo é montado por concatenação de UMA string — o Base64 entra
+      // uma única vez, sem escape necessário (Base64 usa [A-Za-z0-9+/=]) — e já
+      // é convertido para bytes (Uint8Array) ANTES do retry: o mesmo buffer é
+      // reutilizado em todas as tentativas, sem novas cópias do payload.
+      const textoJson = JSON.stringify(`${systemPrompt}\n\n${userPrompt}`)
+      const geracao =
+        '{"generationConfig":{"responseMimeType":"application/json","temperature":0.1}}'
+      const corpoPdf =
+        '{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"application/pdf","data":"' +
+        pdf_base64 +
+        '"}},{"text":' +
+        textoJson +
+        '}]}],' +
+        geracao
+      const corpoTexto =
+        '{"contents":[{"role":"user","parts":[{"text":' + textoJson + '}]}],' + geracao
+      const corpoGemini = usarPdf && pdf_base64 ? corpoPdf : corpoTexto
+      const corpoBytes = new TextEncoder().encode(corpoGemini)
+
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`
       const resultado = await fetchComRetry(
         geminiUrl,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: partesGemini,
-              },
-            ],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.1,
-            },
-          }),
-        },
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: corpoBytes },
         'Gemini',
       )
 

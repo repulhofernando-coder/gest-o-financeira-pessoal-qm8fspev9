@@ -1,7 +1,7 @@
 {
   "_versions": {
+    "consultor-ia": 9,
     "admin-criar-usuario": 1,
-    "analisar-extrato": 9,
-    "consultor-ia": 8
+    "analisar-extrato": 10
   }
 }

@@ -57,6 +57,11 @@ import {
 import ModalResumoSaldosLimites, {
   encontrarInvestimentoCorrespondente,
 } from './ModalResumoSaldosLimites'
+
+// PDF acima deste tamanho (em bytes) não pode ser analisado: o Base64 estoura o
+// limite de memória do runtime de Edge Functions do Supabase (256 MB).
+const TAMANHO_MAXIMO_PDF_BYTES = 4 * 1024 * 1024
+const formatarTamanhoMB = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1).replace('.', ',')
 import type { SaldosLimitesExtrato } from '@/types/models'
 
 interface ItemPrevisao {
@@ -173,6 +178,16 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
     try {
       setErroDetalhado(null)
       setEtapa('analisando')
+
+      // Limite de tamanho: PDF grande demais derruba a edge function por memória.
+      // Bloqueia ANTES de ler/ converter o arquivo, com aviso claro no banner.
+      if (ehPdf(arquivo) && arquivo.size > TAMANHO_MAXIMO_PDF_BYTES) {
+        throw new Error(
+          `Este PDF tem ${formatarTamanhoMB(arquivo.size)} MB e excede o limite de ` +
+            `${formatarTamanhoMB(TAMANHO_MAXIMO_PDF_BYTES)} MB para análise inteligente. ` +
+            'Gere um extrato menor (menos meses ou páginas) ou envie os dados em CSV ou Excel.',
+        )
+      }
 
       let textoExtrato = ''
       let pdfBase64: string | undefined
