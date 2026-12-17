@@ -9,13 +9,261 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      configuracoes: {
+        Row: {
+          api_key: string | null
+          created_at: string
+          id: string
+          provedor_ia: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          api_key?: string | null
+          created_at?: string
+          id?: string
+          provedor_ia?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          api_key?: string | null
+          created_at?: string
+          id?: string
+          provedor_ia?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      contas: {
+        Row: {
+          created_at: string
+          id: string
+          instituicao: string
+          nome: string
+          tipo: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          instituicao: string
+          nome: string
+          tipo: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          instituicao?: string
+          nome?: string
+          tipo?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      investimentos: {
+        Row: {
+          created_at: string
+          data_aplicacao: string
+          id: string
+          indexador: string
+          instituicao: string
+          nome: string
+          objetivo: string
+          tipo_produto: string
+          user_id: string
+          valor_aplicado: number
+          valor_atual: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data_aplicacao?: string
+          id?: string
+          indexador: string
+          instituicao: string
+          nome: string
+          objetivo: string
+          tipo_produto: string
+          user_id: string
+          valor_aplicado?: number
+          valor_atual?: number
+        }
+        Update: {
+          created_at?: string
+          data_aplicacao?: string
+          id?: string
+          indexador?: string
+          instituicao?: string
+          nome?: string
+          objetivo?: string
+          tipo_produto?: string
+          user_id?: string
+          valor_aplicado?: number
+          valor_atual?: number
+        }
+        Relationships: []
+      }
+      orcamentos: {
+        Row: {
+          ano: number
+          categoria: string
+          created_at: string
+          id: string
+          limite: number
+          mes: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ano: number
+          categoria: string
+          created_at?: string
+          id?: string
+          limite?: number
+          mes: number
+          user_id: string
+        }
+        Update: {
+          ano?: number
+          categoria?: string
+          created_at?: string
+          id?: string
+          limite?: number
+          mes?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
+      profiles: {
+        Row: {
+          created_at: string
+          email: string
+          id: string
+          nome: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          email?: string
+          id: string
+          nome?: string
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          id?: string
+          nome?: string
+        }
+        Relationships: []
+      }
+      regras_categorizacao: {
+        Row: {
+          categoria: string
+          created_at: string
+          descricao: string
+          id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          categoria: string
+          created_at?: string
+          descricao: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          categoria?: string
+          created_at?: string
+          descricao?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      transacoes: {
+        Row: {
+          categoria: string
+          conta_id: string | null
+          created_at: string
+          data: string
+          descricao: string
+          id: string
+          origem: string
+          parcela_atual: number | null
+          parcela_total: number | null
+          status: string
+          tipo: string
+          user_id: string
+          valor: number
+        }
+        ComputedFields: never
+        Insert: {
+          categoria: string
+          conta_id?: string | null
+          created_at?: string
+          data?: string
+          descricao: string
+          id?: string
+          origem?: string
+          parcela_atual?: number | null
+          parcela_total?: number | null
+          status?: string
+          tipo: string
+          user_id: string
+          valor: number
+        }
+        Update: {
+          categoria?: string
+          conta_id?: string | null
+          created_at?: string
+          data?: string
+          descricao?: string
+          id?: string
+          origem?: string
+          parcela_atual?: number | null
+          parcela_total?: number | null
+          status?: string
+          tipo?: string
+          user_id?: string
+          valor?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'transacoes_conta_id_fkey'
+            columns: ['conta_id']
+            isOneToOne: false
+            referencedRelation: 'contas'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      obter_configuracao_ia: {
+        Args: { p_encryption_secret: string; p_user_id: string }
+        Returns: {
+          api_key: string
+          has_key: boolean
+          provedor_ia: string
+        }[]
+      }
+      salvar_configuracao_ia: {
+        Args: {
+          p_api_key: string
+          p_encryption_secret: string
+          p_provedor: string
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never
