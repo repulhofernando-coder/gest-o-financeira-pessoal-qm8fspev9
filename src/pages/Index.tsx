@@ -142,11 +142,11 @@ export default function Index() {
     <div className="space-y-6 motion-safe:animate-fade-in">
       {/* 4 Cards Principais */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        {/* Card 1: Saldo do Período */}
+        {/* Card 1: Resultado do Período */}
         <Card className="rounded-2xl shadow-sm border bg-card relative overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Saldo ({rotuloPeriodo})
+              Resultado do Período
             </CardTitle>
             <div className="size-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
               <Wallet className="size-5" aria-hidden="true" />
