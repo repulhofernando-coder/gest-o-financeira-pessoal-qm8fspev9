@@ -8,6 +8,7 @@ import {
   Sparkles,
   Loader2,
   RefreshCw,
+  X,
 } from 'lucide-react'
 
 import {
@@ -46,6 +47,13 @@ import {
   investimentosService,
 } from '@/services/api'
 import { formatMoeda } from '@/lib/format'
+import {
+  ehExcel,
+  ehPdf,
+  arquivoParaBase64,
+  extrairTextoPdf,
+  lerExcelParaTexto,
+} from '@/lib/leitura-extrato'
 import ModalResumoSaldosLimites, {
   encontrarInvestimentoCorrespondente,
 } from './ModalResumoSaldosLimites'
@@ -84,6 +92,8 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
   const [etapa, setEtapa] = useState<'upload' | 'analisando' | 'preview'>('upload')
   const [itensPreview, setItensPreview] = useState<ItemPrevisao[]>([])
   const [importando, setImportando] = useState(false)
+  // Mensagem detalhada de erro (leitura do arquivo ou resposta da IA), exibida em banner vermelho
+  const [erroDetalhado, setErroDetalhado] = useState<string | null>(null)
 
   // Posição consolidada e limites detectados (NUNCA viram lançamentos)
   const [saldosLimites, setSaldosLimites] = useState<SaldosLimitesExtrato>({
@@ -104,6 +114,7 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
       setSaldosLimites({ posicao_consolidada: null, limites: [] })
       setSalvarSaldosLimites(true)
       setAplicarAplicacoes({})
+      setErroDetalhado(null)
 
       Promise.all([
         contasService.listar(),
@@ -153,63 +164,39 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
     )
   }
 
-  const extrairTextoPdf = async (file: File): Promise<string> => {
-    const arrayBuffer = await file.arrayBuffer()
-
-    // Se pdfjsLib estiver disponível no objeto window
-    try {
-      const pdfjsLib = (window as any).pdfjsLib
-      if (pdfjsLib?.getDocument) {
-        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer })
-        const pdf = await loadingTask.promise
-        let textoCompleto = ''
-
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-          const page = await pdf.getPage(pageNum)
-          const content = await page.getTextContent()
-          const strings = content.items.map((item: any) => item.str)
-          textoCompleto += strings.join(' ') + '\n'
-        }
-        return textoCompleto
-      }
-    } catch (e) {
-      console.warn('Fallback para leitura de texto bruto do PDF:', e)
-    }
-
-    // Fallback robusto: decodificação de fluxos e strings legíveis do PDF
-    const decoder = new TextDecoder('latin1')
-    const raw = decoder.decode(arrayBuffer)
-    const textMatches = raw.match(/\(([^()]{2,})\)/g) || []
-    if (textMatches.length > 0) {
-      const cleanTexts = textMatches.map((m) => m.slice(1, -1).trim()).filter(Boolean)
-      return cleanTexts.join(' ')
-    }
-
-    const matches = raw.match(/[a-zA-Z0-9À-ÿ\s.,/\-:+*]{4,}/g) || []
-    return matches.join(' ')
-  }
-
-  const extrairTextoCsv = async (file: File): Promise<string> => {
-    return await file.text()
-  }
-
   const handleIniciarAnalise = async () => {
     if (!arquivo) {
-      toast.error('Selecione um arquivo PDF ou CSV para continuar.')
+      toast.error('Selecione um arquivo PDF, CSV ou Excel para continuar.')
       return
     }
 
     try {
+      setErroDetalhado(null)
       setEtapa('analisando')
 
       let textoExtrato = ''
-      if (arquivo.name.toLowerCase().endsWith('.pdf')) {
-        textoExtrato = await extrairTextoPdf(arquivo)
-      } else {
-        textoExtrato = await extrairTextoCsv(arquivo)
+      let pdfBase64: string | undefined
+      try {
+        if (ehPdf(arquivo)) {
+          // PDF vai em Base64 (inlineData no Gemini); o texto extraído serve de apoio ao provedor OpenAI
+          pdfBase64 = await arquivoParaBase64(arquivo)
+          textoExtrato = await extrairTextoPdf(arquivo)
+        } else if (ehExcel(arquivo)) {
+          // Excel: todas as abas, somente linhas preenchidas, em texto tabular
+          textoExtrato = await lerExcelParaTexto(arquivo)
+          if (textoExtrato.trim().length === 0) {
+            throw new Error('A planilha não contém linhas preenchidas em nenhuma aba.')
+          }
+        } else {
+          textoExtrato = await arquivo.text()
+        }
+      } catch (errLeitura: any) {
+        throw new Error(
+          `Falha ao ler o arquivo "${arquivo.name}": ${errLeitura?.message || 'erro desconhecido'}`,
+        )
       }
 
-      if (!textoExtrato || textoExtrato.trim().length === 0) {
+      if (!pdfBase64 && textoExtrato.trim().length === 0) {
         throw new Error('Não foi possível ler o conteúdo do arquivo.')
       }
 
@@ -218,6 +205,7 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
         texto: textoExtrato,
         banco,
         tipo_documento: tipoDocumento,
+        pdf_base64: pdfBase64,
       })
 
       const lancamentosIA: any[] = res.lancamentos || []
@@ -290,7 +278,9 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
       )
     } catch (err: any) {
       console.error(err)
-      toast.error(err.message || 'Erro ao analisar extrato com IA')
+      const mensagem = err?.message || 'Erro ao analisar extrato com IA'
+      toast.error(mensagem)
+      setErroDetalhado(mensagem)
       setEtapa('upload')
     }
   }
@@ -435,13 +425,33 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
             Importar Extrato Bancário Inteligente
           </DialogTitle>
           <DialogDescription>
-            Envie extratos em PDF ou CSV de Itaú ou Nubank. A IA estruturará cada lançamento,
-            limpará descrições e identificará categorias automaticamente.
+            Envie extratos em PDF, CSV ou Excel (.xls, .xlsx) de Itaú ou Nubank. A IA estruturará
+            cada lançamento, limpará descrições e identificará categorias automaticamente.
           </DialogDescription>
         </DialogHeader>
 
         {etapa === 'upload' && (
           <div className="space-y-5 py-2">
+            {erroDetalhado && (
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300"
+              >
+                <AlertTriangle className="size-5 shrink-0 mt-0.5" />
+                <p className="flex-1 whitespace-pre-wrap break-words font-medium">
+                  {erroDetalhado}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setErroDetalhado(null)}
+                  aria-label="Fechar mensagem de erro"
+                  className="shrink-0 rounded-md p-1 hover:bg-red-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="banco-select">Instituição Financeira</Label>
@@ -491,16 +501,17 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="w-full border-2 border-dashed border-border hover:border-emerald-500 rounded-2xl p-8 text-center cursor-pointer bg-muted/20 hover:bg-emerald-500/5 transition-all flex flex-col items-center justify-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-              aria-label="Selecionar arquivo de extrato em PDF ou CSV"
+              aria-label="Selecionar arquivo de extrato em PDF, CSV ou Excel"
             >
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.csv"
+                accept=".pdf,.csv,.xls,.xlsx"
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files[0]) {
                     setArquivo(e.target.files[0])
+                    setErroDetalhado(null)
                   }
                 }}
               />
@@ -518,10 +529,10 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
               ) : (
                 <div>
                   <p className="font-semibold text-foreground text-sm">
-                    Clique para selecionar o arquivo PDF ou CSV
+                    Clique para selecionar o arquivo PDF, CSV ou Excel (.xls, .xlsx)
                   </p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Suporta extratos oficiais e faturas de cartão do Itaú e Nubank
+                    Suporta extratos oficiais, planilhas Excel e faturas de cartão do Itaú e Nubank
                   </p>
                 </div>
               )}

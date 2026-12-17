@@ -6,6 +6,8 @@ interface ExtratoRequest {
   texto: string
   banco: 'Itaú' | 'Nubank' | string
   tipo_documento: 'conta_corrente' | 'cartao_credito' | string
+  // PDF em Base64 (sem prefixo data:). Enviado inline ao Gemini (mimeType application/pdf)
+  pdf_base64?: string
 }
 
 // Resposta padronizada de falha de negócio/provedor: sempre 200 + JSON {erro}
@@ -64,9 +66,10 @@ Deno.serve(async (req: Request) => {
     }
 
     const body: ExtratoRequest = await req.json()
-    const { texto, banco, tipo_documento } = body
+    const { texto, banco, tipo_documento, pdf_base64 } = body
+    const temTexto = typeof texto === 'string' && texto.trim().length > 0
 
-    if (!texto || texto.trim().length === 0) {
+    if (!temTexto && !pdf_base64) {
       return jsonErro('Nenhum texto de extrato foi fornecido para análise.')
     }
 
@@ -165,7 +168,17 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
   ]
 }`
 
-    const userPrompt = `Banco: ${banco}\nTipo de Documento: ${tipo_documento}\n\nTexto bruto do extrato:\n"""\n${texto.slice(0, 45000)}\n"""`
+    // PDF vai como inlineData (Gemini). OpenAI não recebe PDF: precisa do texto extraído.
+    if (provedor === 'openai' && !temTexto) {
+      return jsonErro(
+        'Não foi possível extrair texto deste PDF para o provedor OpenAI. Troque para o Google Gemini em Configurações (ele lê o PDF diretamente) ou envie o extrato em CSV ou Excel.',
+      )
+    }
+    const usarPdf = !!pdf_base64 && provedor !== 'openai'
+    const trechoExtrato = usarPdf
+      ? 'O extrato está anexado como arquivo PDF. Leia o documento inteiro.'
+      : `Texto bruto do extrato:\n"""\n${texto.slice(0, 45000)}\n"""`
+    const userPrompt = `Banco: ${banco}\nTipo de Documento: ${tipo_documento}\n\n${trechoExtrato}`
 
     let rawOutput = ''
 
@@ -198,7 +211,13 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       const openAiData = await response.json()
       rawOutput = openAiData.choices?.[0]?.message?.content ?? '{}'
     } else {
-      // Google Gemini (v1beta)
+      // Google Gemini (v1beta). gemini-2.5-flash está deprecado e roteia para gemini-3.5-flash-lite
+      // (ativo e com entrada de PDF). Partes: PDF inline (quando houver) + prompt.
+      const partesGemini: Array<Record<string, unknown>> = []
+      if (usarPdf && pdf_base64) {
+        partesGemini.push({ inlineData: { mimeType: 'application/pdf', data: pdf_base64 } })
+      }
+      partesGemini.push({ text: `${systemPrompt}\n\n${userPrompt}` })
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`
       const response = await fetch(geminiUrl, {
         method: 'POST',
@@ -207,7 +226,7 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
           contents: [
             {
               role: 'user',
-              parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
+              parts: partesGemini,
             },
           ],
           generationConfig: {
