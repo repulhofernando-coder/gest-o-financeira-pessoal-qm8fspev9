@@ -46,6 +46,12 @@ export interface Profile {
   created_at: string
 }
 
+export interface PerfilUsuario extends Profile {
+  role: 'admin' | 'user'
+  ativo: boolean
+  plano: 'gratuito' | 'pro'
+}
+
 export interface Conta {
   id: string
   user_id: string

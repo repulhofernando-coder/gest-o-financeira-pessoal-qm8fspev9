@@ -37,6 +37,28 @@ export type Database = {
         }
         Relationships: []
       }
+      configuracoes_globais: {
+        Row: {
+          chave: string
+          updated_at: string
+          updated_by: string | null
+          valor: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          chave: string
+          updated_at?: string
+          updated_by?: string | null
+          valor?: NonNullable<Json>
+        }
+        Update: {
+          chave?: string
+          updated_at?: string
+          updated_by?: string | null
+          valor?: NonNullable<Json>
+        }
+        Relationships: []
+      }
       contas: {
         Row: {
           created_at: string
@@ -141,23 +163,32 @@ export type Database = {
       }
       profiles: {
         Row: {
+          ativo: boolean
           created_at: string
           email: string
           id: string
           nome: string
+          plano: string
+          role: string
         }
         ComputedFields: never
         Insert: {
+          ativo?: boolean
           created_at?: string
           email?: string
           id: string
           nome?: string
+          plano?: string
+          role?: string
         }
         Update: {
+          ativo?: boolean
           created_at?: string
           email?: string
           id?: string
           nome?: string
+          plano?: string
+          role?: string
         }
         Relationships: []
       }
@@ -248,6 +279,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       obter_configuracao_ia: {
         Args: { p_encryption_secret: string; p_user_id: string }
         Returns: {

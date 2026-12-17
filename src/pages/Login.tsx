@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Loader2, Coins, Eye, EyeOff } from 'lucide-react'
 
 import { useAuth } from '@/hooks/use-auth'
+import { useCadastroPublico } from '@/hooks/use-cadastro-publico'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -38,6 +39,7 @@ export default function Login() {
   const { signIn } = useAuth()
   const navigate = useNavigate()
   const [showPassword, setShowPassword] = useState(false)
+  const { ativo: cadastroAtivo } = useCadastroPublico()
 
   useEffect(() => {
     document.title = 'Entrar | FinPessoal'
@@ -47,7 +49,7 @@ export default function Login() {
     resolver: zodResolver(loginSchema),
     mode: 'onTouched',
     defaultValues: {
-      email: 'projetos@mundoopen.com.br',
+      email: '',
       password: '',
     },
   })
@@ -55,7 +57,11 @@ export default function Login() {
   const { isSubmitting } = form.formState
 
   async function onSubmit(values: LoginFormValues) {
-    const { error } = await signIn(values.email.trim(), values.password)
+    const { error, bloqueado } = await signIn(values.email.trim(), values.password)
+    if (bloqueado) {
+      toast.error('Acesso bloqueado: sua conta está desativada. Fale com o administrador.')
+      return
+    }
     if (error) {
       toast.error('E-mail ou senha incorretos. Tente novamente.')
       return
@@ -170,19 +176,16 @@ export default function Login() {
             </Form>
           </CardContent>
 
-          <CardFooter className="flex flex-col gap-2 text-center text-xs text-muted-foreground border-t pt-4">
-            <p>
-              Não tem uma conta?{' '}
-              <Link to="/registro" className="font-semibold text-emerald-600 hover:underline">
-                Cadastre-se gratuitamente
-              </Link>
-            </p>
-            <p className="text-[11px] text-muted-foreground/80 mt-1">
-              Usuário de teste inicial:{' '}
-              <span className="font-mono text-foreground">projetos@mundoopen.com.br</span> /{' '}
-              <span className="font-mono text-foreground">Skip@Pass</span>
-            </p>
-          </CardFooter>
+          {cadastroAtivo && (
+            <CardFooter className="flex flex-col gap-2 text-center text-xs text-muted-foreground border-t pt-4">
+              <p>
+                Não tem uma conta?{' '}
+                <Link to="/registro" className="font-semibold text-emerald-600 hover:underline">
+                  Cadastre-se gratuitamente
+                </Link>
+              </p>
+            </CardFooter>
+          )}
         </Card>
       </div>
     </div>

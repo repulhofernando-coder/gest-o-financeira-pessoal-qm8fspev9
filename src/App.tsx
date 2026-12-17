@@ -3,7 +3,7 @@ import { ThemeProvider } from 'next-themes'
 import { Toaster } from '@/components/ui/sonner'
 
 import { AuthProvider } from '@/hooks/use-auth'
-import { ProtectedRoute, PublicOnlyRoute } from '@/components/AuthRoutes'
+import { ProtectedRoute, PublicOnlyRoute, AdminRoute } from '@/components/AuthRoutes'
 import Layout from '@/components/Layout'
 
 import Index from '@/pages/Index'
@@ -12,6 +12,7 @@ import Analise from '@/pages/Analise'
 import Investimentos from '@/pages/Investimentos'
 import Orcamentos from '@/pages/Orcamentos'
 import Configuracoes from '@/pages/Configuracoes'
+import Administracao from '@/pages/Administracao'
 import Login from '@/pages/Login'
 import Registro from '@/pages/Registro'
 import NotFound from '@/pages/NotFound'
@@ -37,6 +38,9 @@ export default function App() {
                 <Route path="/investimentos" element={<Investimentos />} />
                 <Route path="/orcamentos" element={<Orcamentos />} />
                 <Route path="/configuracoes" element={<Configuracoes />} />
+                <Route element={<AdminRoute />}>
+                  <Route path="/admin" element={<Administracao />} />
+                </Route>
               </Route>
             </Route>
 

@@ -12,6 +12,7 @@ import {
   Menu,
   Wallet,
   Coins,
+  ShieldCheck,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
@@ -38,6 +39,7 @@ const navItems = [
   { to: '/investimentos', label: 'Investimentos', icon: PieChart },
   { to: '/orcamentos', label: 'Orçamentos', icon: Target },
   { to: '/configuracoes', label: 'Configurações', icon: Settings },
+  { to: '/admin', label: 'Administração', icon: ShieldCheck, apenasAdmin: true },
 ]
 
 function TopbarFiltros() {
@@ -116,7 +118,7 @@ function TopbarFiltros() {
 }
 
 export default function Layout() {
-  const { user, signOut } = useAuth()
+  const { user, perfil, signOut } = useAuth()
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const mainRef = useRef<HTMLElement>(null)
@@ -146,6 +148,8 @@ export default function Layout() {
         return 'Orçamentos Mensais'
       case '/configuracoes':
         return 'Configurações do Sistema'
+      case '/admin':
+        return 'Administração'
       default:
         return 'FinPessoal'
     }
@@ -161,27 +165,29 @@ export default function Layout() {
 
   const renderNavLinks = (isMobile = false) => (
     <nav aria-label="Principal" className="flex flex-col gap-1.5 px-3 py-2">
-      {navItems.map((item) => {
-        const Icon = item.icon
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.to === '/'}
-            onClick={() => isMobile && setMobileOpen(false)}
-            className={({ isActive }) =>
-              `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                isActive
-                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold border-l-4 border-emerald-500'
-                  : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
-              }`
-            }
-          >
-            <Icon className="size-5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{item.label}</span>
-          </NavLink>
-        )
-      })}
+      {navItems
+        .filter((item) => !item.apenasAdmin || perfil?.role === 'admin')
+        .map((item) => {
+          const Icon = item.icon
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.to === '/'}
+              onClick={() => isMobile && setMobileOpen(false)}
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                  isActive
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold border-l-4 border-emerald-500'
+                    : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                }`
+              }
+            >
+              <Icon className="size-5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{item.label}</span>
+            </NavLink>
+          )
+        })}
     </nav>
   )
 

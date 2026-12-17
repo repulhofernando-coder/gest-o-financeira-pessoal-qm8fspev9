@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Loader2, Coins, Eye, EyeOff } from 'lucide-react'
 
 import { useAuth } from '@/hooks/use-auth'
+import { useCadastroPublico } from '@/hooks/use-cadastro-publico'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -39,6 +40,7 @@ export default function Registro() {
   const { signUp } = useAuth()
   const navigate = useNavigate()
   const [showPassword, setShowPassword] = useState(false)
+  const { ativo: cadastroAtivo, carregando: carregandoCadastro } = useCadastroPublico()
 
   useEffect(() => {
     document.title = 'Criar Conta | FinPessoal'
@@ -64,6 +66,40 @@ export default function Registro() {
     }
     toast.success('Conta criada com sucesso! Você já pode acessar o sistema.')
     navigate('/')
+  }
+
+  if (carregandoCadastro) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-muted/20">
+        <Loader2 className="size-8 animate-spin text-emerald-600" aria-label="Carregando" />
+      </div>
+    )
+  }
+
+  if (!cadastroAtivo) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center p-4 bg-muted/20 relative">
+        <div className="absolute top-4 right-4">
+          <ThemeToggle />
+        </div>
+        <Card className="w-full max-w-md rounded-2xl border shadow-sm bg-card">
+          <CardHeader className="space-y-1">
+            <CardTitle className="text-xl">Cadastro indisponível</CardTitle>
+            <CardDescription>
+              O cadastro de novas contas é feito pelo administrador do sistema.
+            </CardDescription>
+          </CardHeader>
+          <CardFooter className="flex justify-center text-xs text-muted-foreground border-t pt-4">
+            <p>
+              Já tem uma conta?{' '}
+              <Link to="/login" className="font-semibold text-emerald-600 hover:underline">
+                Faça login aqui
+              </Link>
+            </p>
+          </CardFooter>
+        </Card>
+      </div>
+    )
   }
 
   return (
