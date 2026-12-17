@@ -6,6 +6,10 @@ import {
   Orcamento,
   RegraCategorizacao,
   PlanoConsultorIA,
+  LimiteCredito,
+  ProdutoLimite,
+  SaldosLimitesExtrato,
+  LimiteDetectado,
 } from '@/types/models'
 
 // Cast helper to bypass strict empty Database generic without modifying types.ts
@@ -42,6 +46,59 @@ export const contasService = {
   async excluir(id: string): Promise<void> {
     const { error } = await db.from('contas').delete().eq('id', id)
     if (error) throw error
+  },
+
+  async atualizarSaldoReal(id: string, saldoReal: number | null): Promise<Conta> {
+    const { data, error } = await db
+      .from('contas')
+      .update({ saldo_real: saldoReal })
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) throw error
+    return data as Conta
+  },
+}
+
+export const limitesService = {
+  async listar(): Promise<LimiteCredito[]> {
+    const { data, error } = await db
+      .from('limites_credito')
+      .select('*')
+      .order('produto', { ascending: true })
+    if (error) throw error
+    return (data as LimiteCredito[]) || []
+  },
+
+  // Salva (upsert) os limites detectados na importação do extrato.
+  // Só é chamado quando o usuário confirma a gravação na pré-visualização.
+  async salvarLimites(limites: LimiteDetectado[]): Promise<number> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+    if (!limites.length) return 0
+
+    const payload = limites
+      .filter((l) => l.produto === 'cheque_especial' || l.produto === 'cartao_credito')
+      .map((l) => ({
+        user_id: user.id,
+        produto: l.produto as ProdutoLimite,
+        limite_total: Number(l.limite_total) || 0,
+        limite_utilizado: Number(l.limite_utilizado) || 0,
+        atualizado_em: new Date().toISOString(),
+      }))
+
+    if (!payload.length) return 0
+
+    const { data, error } = await db
+      .from('limites_credito')
+      .upsert(payload, { onConflict: 'user_id,produto' })
+      .select('id')
+
+    if (error) throw error
+    return data?.length || 0
   },
 }
 
@@ -301,7 +358,7 @@ export const aiService = {
     texto: string
     banco: string
     tipo_documento: string
-  }): Promise<{ lancamentos: any[] }> {
+  }): Promise<{ lancamentos: any[] } & SaldosLimitesExtrato> {
     const { data, error } = await db.functions.invoke('analisar-extrato', {
       body: params,
     })

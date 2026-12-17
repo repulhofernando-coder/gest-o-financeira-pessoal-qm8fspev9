@@ -58,7 +58,43 @@ export interface Conta {
   nome: string
   instituicao: 'Itaú' | 'Nubank' | 'Outra'
   tipo: 'conta_corrente' | 'cartao_credito'
+  saldo_real: number | null
   created_at: string
+}
+
+export type ProdutoLimite = 'cheque_especial' | 'cartao_credito'
+
+export interface LimiteCredito {
+  id: string
+  user_id: string
+  produto: ProdutoLimite
+  limite_total: number
+  limite_utilizado: number
+  atualizado_em: string
+  created_at: string
+}
+
+// Seções extraídas do extrato (Itaú) que NÃO viram lançamentos:
+// posição consolidada (saldos) e limites de crédito.
+export interface SaldoAplicacao {
+  nome: string
+  valor: number
+}
+
+export interface PosicaoConsolidada {
+  saldo_conta_corrente: number | null
+  aplicacoes: SaldoAplicacao[]
+}
+
+export interface LimiteDetectado {
+  produto: ProdutoLimite
+  limite_total: number
+  limite_utilizado: number
+}
+
+export interface SaldosLimitesExtrato {
+  posicao_consolidada: PosicaoConsolidada | null
+  limites: LimiteDetectado[]
 }
 
 export interface Transacao {

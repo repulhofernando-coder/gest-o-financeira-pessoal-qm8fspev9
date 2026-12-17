@@ -52,6 +52,8 @@ Deno.serve(async (req: Request) => {
       )
     }
 
+    const anoCorrente = new Date().getFullYear()
+
     // Retrieve decrypted API configuration via RPC
     const { data: configData, error: configError } = await supabase.rpc('obter_configuracao_ia', {
       p_user_id: user.id,
@@ -81,9 +83,11 @@ Deno.serve(async (req: Request) => {
       )
     }
 
-    // Prompt definition with the 11 strict categories
+    // Prompt definition with the 11 strict categories + 3 sections
     const systemPrompt = `Você é um especialista em análise e estruturação de extratos bancários brasileiros (Itaú e Nubank).
-Seu objetivo é ler o texto bruto do extrato e retornar APENAS um array JSON de lançamentos estruturados.
+Seu objetivo é ler o texto bruto do extrato e retornar APENAS um objeto JSON com TRÊS seções distintas:
+"transacoes" (gastos e receitas), "posicao_consolidada" (saldos) e "limites" (limites de crédito).
+Saldos e limites NUNCA entram em "transacoes" — eles são informação de posição, não lançamentos.
 
 As únicas 11 categorias permitidas são:
 1. Moradia
@@ -98,18 +102,33 @@ As únicas 11 categorias permitidas são:
 10. Investimentos
 11. Outros
 
-Regras estritas:
-- "data": formato YYYY-MM-DD. Se o extrato só tiver dia e mês (DD/MM), use o ano atual (2025/2026 conforme o contexto do documento).
+Regras da seção "transacoes" (extraia SOMENTE da seção/aba "Lançamentos" do extrato):
+- Cada item tem: "data", "descricao", "valor", "tipo", "categoria", "parcela_atual", "parcela_total".
+- "data": formato YYYY-MM-DD. Se o extrato só tiver dia e mês (DD/MM), use o ano corrente (${anoCorrente}) a menos que o documento indique outro ano.
 - "descricao": nome limpo e legível do estabelecimento, removendo prefixos bancários desnecessários como "PIX TRANSF", "PG *", "COMPRA COM CARTAO", "PAGTO ELETRON", "TED ", "DOC ". Mantenha identificação de parcelas se houver, ex: "Magazine Luiza 02/10".
 - "valor": número positivo decimal (float com 2 casas, ex: 149.90). NUNCA negativo.
 - "tipo": "receita" para entradas de dinheiro ou estornos; "despesa" para saídas, compras e pagamentos.
 - "categoria": exatamente uma das 11 categorias listadas acima.
 - "parcela_atual": número inteiro da parcela ou null.
 - "parcela_total": número inteiro total de parcelas ou null.
+- NUNCA inclua aqui: "SALDO ANTERIOR", "SALDO FINAL", "SDO CTA/APL", "REND PAGO APLIC AUT", linhas de saldo, linhas de limite, chegue especial, LCR ou posição consolidada.
+- Transferências entre contas da mesma titularidade e pagamento de fatura podem entrar (o app as desmarca por padrão), mas saldos NUNCA.
 
-Retorne EXATAMENTE e APENAS um objeto JSON com a chave "lancamentos":
+Regras da seção "posicao_consolidada" (extraia da aba "Posição Consolidada" do Itaú):
+- "saldo_conta_corrente": número decimal com o "Saldo Disponível em Conta Corrente" (pode ser negativo). null se a aba não existir.
+- "aplicacoes": array de { "nome": string, "valor": number } para saldos em Aplicações, CDB, Poupança, LCI, LCA, Fundos etc. (valor positivo). Array vazio [] se não houver.
+- NÃO inclua limites de crédito aqui.
+
+Regras da seção "limites" (extraia da aba "Limites" do Itaú):
+- Um item por produto: Cheque Especial (ou "Cheque Especial + LCR") e Cartão de Crédito.
+- Cada item tem: "produto" ("cheque_especial" ou "cartao_credito"), "limite_total" e "limite_utilizado" (números positivos).
+- "limite_utilizado" é o valor já consumido do limite (ex: saldo devedor do cheque especial ou fatura aberta do cartão).
+- Array vazio [] se a aba não existir.
+
+Se uma aba/seção não existir no documento, retorne a seção correspondente vazia ou null — NUNCA invente dados.
+Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
 {
-  "lancamentos": [
+  "transacoes": [
     {
       "data": "YYYY-MM-DD",
       "descricao": "Nome Limpo",
@@ -119,6 +138,16 @@ Retorne EXATAMENTE e APENAS um objeto JSON com a chave "lancamentos":
       "parcela_atual": null,
       "parcela_total": null
     }
+  ],
+  "posicao_consolidada": {
+    "saldo_conta_corrente": 3250.00,
+    "aplicacoes": [
+      { "nome": "CDB Itaú", "valor": 15000.00 }
+    ]
+  },
+  "limites": [
+    { "produto": "cheque_especial", "limite_total": 5000.00, "limite_utilizado": 0.00 },
+    { "produto": "cartao_credito", "limite_total": 12000.00, "limite_utilizado": 2340.50 }
   ]
 }`
 
@@ -189,7 +218,12 @@ Retorne EXATAMENTE e APENAS um objeto JSON com a chave "lancamentos":
     }
 
     // Parse output safely
-    let parsed: { lancamentos?: any[] } = {}
+    let parsed: {
+      transacoes?: any[]
+      lancamentos?: any[] // compat com resposta antiga da IA
+      posicao_consolidada?: any
+      limites?: any[]
+    } = {}
     try {
       parsed = JSON.parse(rawOutput)
     } catch {
@@ -202,11 +236,54 @@ Retorne EXATAMENTE e APENAS um objeto JSON com a chave "lancamentos":
       }
     }
 
-    const lancamentos = Array.isArray(parsed.lancamentos) ? parsed.lancamentos : []
+    // Normalização: transações (aceita "lancamentos" legado)
+    const lancamentos = Array.isArray(parsed.transacoes)
+      ? parsed.transacoes
+      : Array.isArray(parsed.lancamentos)
+        ? parsed.lancamentos
+        : []
 
-    return new Response(JSON.stringify({ lancamentos }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+    // Normalização: posição consolidada (saldos — NUNCA viram lançamentos)
+    const pc = parsed.posicao_consolidada
+    const posicaoConsolidada = pc
+      ? {
+          saldo_conta_corrente:
+            pc.saldo_conta_corrente === null || pc.saldo_conta_corrente === undefined
+              ? null
+              : Number(pc.saldo_conta_corrente),
+          aplicacoes: Array.isArray(pc.aplicacoes)
+            ? pc.aplicacoes
+                .filter((a: any) => a && a.nome && a.valor !== null && a.valor !== undefined)
+                .map((a: any) => ({ nome: String(a.nome), valor: Number(a.valor) || 0 }))
+            : [],
+        }
+      : null
+
+    // Normalização: limites (cheque especial / cartão)
+    const limites = Array.isArray(parsed.limites)
+      ? parsed.limites
+          .filter(
+            (l: any) =>
+              l &&
+              (l.produto === 'cheque_especial' || l.produto === 'cartao_credito') &&
+              l.limite_total !== null &&
+              l.limite_total !== undefined,
+          )
+          .map((l: any) => ({
+            produto: l.produto as 'cheque_especial' | 'cartao_credito',
+            limite_total: Number(l.limite_total) || 0,
+            limite_utilizado: Number(l.limite_utilizado) || 0,
+          }))
+      : []
+
+    return new Response(
+      JSON.stringify({
+        lancamentos,
+        posicao_consolidada: posicaoConsolidada,
+        limites,
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    )
   } catch (error: any) {
     console.error('Erro na edge function analisar-extrato:', error)
     return new Response(

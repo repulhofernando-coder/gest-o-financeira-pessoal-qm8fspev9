@@ -30,9 +30,26 @@ import {
 } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
-import { CATEGORIAS_LISTA, Conta, RegraCategorizacao, Transacao } from '@/types/models'
-import { contasService, regrasService, transacoesService, aiService } from '@/services/api'
+import {
+  CATEGORIAS_LISTA,
+  Conta,
+  RegraCategorizacao,
+  Transacao,
+  Investimento,
+} from '@/types/models'
+import {
+  contasService,
+  regrasService,
+  transacoesService,
+  aiService,
+  limitesService,
+  investimentosService,
+} from '@/services/api'
 import { formatMoeda } from '@/lib/format'
+import ModalResumoSaldosLimites, {
+  encontrarInvestimentoCorrespondente,
+} from './ModalResumoSaldosLimites'
+import type { SaldosLimitesExtrato } from '@/types/models'
 
 interface ItemPrevisao {
   idTemp: string
@@ -68,6 +85,15 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
   const [itensPreview, setItensPreview] = useState<ItemPrevisao[]>([])
   const [importando, setImportando] = useState(false)
 
+  // Posição consolidada e limites detectados (NUNCA viram lançamentos)
+  const [saldosLimites, setSaldosLimites] = useState<SaldosLimitesExtrato>({
+    posicao_consolidada: null,
+    limites: [],
+  })
+  const [salvarSaldosLimites, setSalvarSaldosLimites] = useState(true)
+  const [aplicarAplicacoes, setAplicarAplicacoes] = useState<Record<number, boolean>>({})
+  const [investimentos, setInvestimentos] = useState<Investimento[]>([])
+
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -75,12 +101,21 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
       setEtapa('upload')
       setArquivo(null)
       setItensPreview([])
+      setSaldosLimites({ posicao_consolidada: null, limites: [] })
+      setSalvarSaldosLimites(true)
+      setAplicarAplicacoes({})
 
-      Promise.all([contasService.listar(), regrasService.listar(), transacoesService.listar()])
-        .then(([contasData, regrasData, transData]) => {
+      Promise.all([
+        contasService.listar(),
+        regrasService.listar(),
+        transacoesService.listar(),
+        investimentosService.listar(),
+      ])
+        .then(([contasData, regrasData, transData, invData]) => {
           setContas(contasData)
           setRegras(regrasData)
           setTransacoesExistentes(transData)
+          setInvestimentos(invData)
 
           // Tentar associar conta destino por banco e tipo
           const contaMatch = contasData.find(
@@ -234,13 +269,37 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
       })
 
       setItensPreview(itensProntos)
+
+      // Saldo consolidado e limites vêm em seções separadas — NUNCA viram lançamentos
+      const posicao = res.posicao_consolidada || null
+      const limitesDetectados = Array.isArray(res.limites) ? res.limites : []
+      setSaldosLimites({ posicao_consolidada: posicao, limites: limitesDetectados })
+
+      // Sugestão de atualização de Valor Atual em Investimentos (confirmação explícita por item)
+      const aplicarInicial: Record<number, boolean> = {}
+      posicao?.aplicacoes?.forEach((_, i) => {
+        aplicarInicial[i] = true
+      })
+      setAplicarAplicacoes(aplicarInicial)
+
       setEtapa('preview')
-      toast.success(`${itensProntos.length} lançamentos encontrados pela IA!`)
+      const nExtras = (posicao ? 1 : 0) + limitesDetectados.length
+      toast.success(
+        `${itensProntos.length} lançamentos encontrados pela IA!` +
+          (nExtras > 0 ? ` (${nExtras} dados de posição/limite detectados separadamente)` : ''),
+      )
     } catch (err: any) {
       console.error(err)
       toast.error(err.message || 'Erro ao analisar extrato com IA')
       setEtapa('upload')
     }
+  }
+
+  const haDadosSaldosLimites =
+    !!saldosLimites.posicao_consolidada || saldosLimites.limites.length > 0
+
+  const handleToggleAplicarAplicacao = (index: number, checked: boolean) => {
+    setAplicarAplicacoes((prev) => ({ ...prev, [index]: checked }))
   }
 
   const handleToggleItem = (idTemp: string) => {
@@ -260,8 +319,19 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
   const handleConfirmarImportacao = async () => {
     const selecionados = itensPreview.filter((item) => item.selecionado)
 
-    if (selecionados.length === 0) {
-      toast.error('Selecione pelo menos um lançamento para importar.')
+    const haAplicacoesConfirmadas =
+      saldosLimites.posicao_consolidada?.aplicacoes?.some((_, i) => aplicarAplicacoes[i]) ?? false
+
+    if (
+      selecionados.length === 0 &&
+      !(
+        salvarSaldosLimites &&
+        (saldosLimites.posicao_consolidada ||
+          saldosLimites.limites.length > 0 ||
+          haAplicacoesConfirmadas)
+      )
+    ) {
+      toast.error('Selecione pelo menos um lançamento ou confirme saldos/limites para importar.')
       return
     }
 
@@ -289,9 +359,59 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
         parcela_total: null,
       }))
 
-      const totalGravado = await transacoesService.criarLote(payload)
+      const totalGravado = selecionados.length > 0 ? await transacoesService.criarLote(payload) : 0
 
-      toast.success(`${totalGravado} lançamentos importados com sucesso!`)
+      // 2. Saldo Real no Banco → contas.saldo_real (alimenta o Dashboard)
+      let nSaldos = 0
+      if (salvarSaldosLimites && saldosLimites.posicao_consolidada && contaDestinoId) {
+        try {
+          await contasService.atualizarSaldoReal(
+            contaDestinoId,
+            saldosLimites.posicao_consolidada.saldo_conta_corrente,
+          )
+          nSaldos = 1
+        } catch (e) {
+          console.error('Erro ao salvar saldo real da conta:', e)
+        }
+      }
+
+      // 3. Limites de crédito → tabela limites_credito (upsert por user_id + produto)
+      let nLimites = 0
+      if (salvarSaldosLimites && saldosLimites.limites.length > 0) {
+        try {
+          nLimites = await limitesService.salvarLimites(saldosLimites.limites)
+        } catch (e) {
+          console.error('Erro ao salvar limites de crédito:', e)
+        }
+      }
+
+      // 4. Aplicações → Valor Atual em Investimentos (somente as confirmadas pelo usuário)
+      let nAplicacoes = 0
+      if (salvarSaldosLimites && saldosLimites.posicao_consolidada?.aplicacoes?.length) {
+        const updates = saldosLimites.posicao_consolidada.aplicacoes
+          .map((a, i) => ({ a, i }))
+          .filter(({ i }) => aplicarAplicacoes[i])
+          .map(({ a }) => {
+            const inv = encontrarInvestimentoCorrespondente(a.nome, investimentos)
+            return inv ? investimentosService.atualizar(inv.id, { valor_atual: a.valor }) : null
+          })
+          .filter(Boolean) as Promise<Investimento>[]
+
+        nAplicacoes = (await Promise.allSettled(updates)).filter(
+          (r) => r.status === 'fulfilled',
+        ).length
+      }
+
+      const partes: string[] = []
+      if (totalGravado > 0) partes.push(`${totalGravado} lançamentos`)
+      if (nSaldos) partes.push('saldo real no banco')
+      if (nLimites) partes.push(`${nLimites} limites de crédito`)
+      if (nAplicacoes) partes.push(`${nAplicacoes} investimentos atualizados`)
+      toast.success(
+        partes.length > 0
+          ? `Importação concluída: ${partes.join(', ')}.`
+          : 'Nada a gravar — verifique as seleções.',
+      )
       onSucesso()
       onOpenChange(false)
     } catch (err: any) {
@@ -440,6 +560,16 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
 
         {etapa === 'preview' && (
           <div className="space-y-4">
+            {/* Card resumo: Saldo Consolidado e Limites detectados (antes de gravar) */}
+            <ModalResumoSaldosLimites
+              dados={saldosLimites}
+              salvarSaldosLimites={salvarSaldosLimites}
+              onToggleSalvar={setSalvarSaldosLimites}
+              investimentos={investimentos}
+              aplicarAplicacoes={aplicarAplicacoes}
+              onToggleAplicar={handleToggleAplicarAplicacao}
+            />
+
             {/* Barra de Resumo */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3 rounded-xl bg-muted/40 text-xs">
               <div className="flex items-center gap-4">
@@ -603,7 +733,10 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
               </Button>
               <Button
                 onClick={handleConfirmarImportacao}
-                disabled={importando || itensPreview.filter((i) => i.selecionado).length === 0}
+                disabled={
+                  importando ||
+                  (itensPreview.filter((i) => i.selecionado).length === 0 && !haDadosSaldosLimites)
+                }
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-2"
               >
                 {importando && <Loader2 className="size-4 animate-spin" />}

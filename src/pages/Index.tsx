@@ -30,6 +30,7 @@ import { transacoesService, investimentosService } from '@/services/api'
 import { Transacao, Investimento, CATEGORIAS_CORES, CategoriaTransacao } from '@/types/models'
 import { formatMoeda, MESES_PT_BR } from '@/lib/format'
 import { Link } from 'react-router-dom'
+import { CartaoSaldoLimites } from '@/components/CartaoSaldoLimites'
 
 export default function Index() {
   const { mes, ano, contaId } = useFiltro()
@@ -251,6 +252,9 @@ export default function Index() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Saldo Real no Banco + Uso de Crédito (da importação do extrato) */}
+      <CartaoSaldoLimites />
 
       {/* Gráficos em Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

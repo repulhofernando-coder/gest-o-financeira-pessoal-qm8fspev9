@@ -19,8 +19,14 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { useFiltro } from '@/hooks/use-filtro'
-import { transacoesService, aiService } from '@/services/api'
-import { Transacao, PlanoConsultorIA, CATEGORIAS_CORES, CategoriaTransacao } from '@/types/models'
+import { transacoesService, aiService, limitesService } from '@/services/api'
+import {
+  Transacao,
+  PlanoConsultorIA,
+  LimiteCredito,
+  CATEGORIAS_CORES,
+  CategoriaTransacao,
+} from '@/types/models'
 import { formatMoeda, MESES_PT_BR } from '@/lib/format'
 
 export default function Analise() {
@@ -32,6 +38,7 @@ export default function Analise() {
   // Estado do Consultor de IA
   const [analisandoIA, setAnalisandoIA] = useState(false)
   const [planoIA, setPlanoIA] = useState<PlanoConsultorIA | null>(null)
+  const [limites, setLimites] = useState<LimiteCredito[]>([])
 
   useEffect(() => {
     document.title = 'Análise & Consultor de IA | FinPessoal'
@@ -40,12 +47,14 @@ export default function Analise() {
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [mesData, todasData] = await Promise.all([
+      const [mesData, todasData, limitesData] = await Promise.all([
         transacoesService.listar({ mes, ano }),
         transacoesService.listar(),
+        limitesService.listar(),
       ])
       setTransacoesMes(mesData)
       setTodasTransacoes(todasData)
+      setLimites(limitesData || [])
     } catch (err: any) {
       console.error(err)
       toast.error('Erro ao carregar dados de análise')
@@ -203,6 +212,16 @@ export default function Analise() {
           media_mensal: r.mediaMensal,
         })),
         parcelas_futuras_total: parcelasComprometidas.totalComprometido,
+        // Dados de limite capturados na importação do extrato (para alertar risco de cheque especial)
+        limites_credito: limites.map((l) => ({
+          produto: l.produto,
+          limite_total: Number(l.limite_total),
+          limite_utilizado: Number(l.limite_utilizado),
+          percentual_uso:
+            Number(l.limite_total) > 0
+              ? Math.round((Number(l.limite_utilizado) / Number(l.limite_total)) * 100)
+              : 0,
+        })),
       }
 
       const res = await aiService.consultarIA(resumoAgregado)

@@ -118,7 +118,17 @@ Você DEVE responder ESTRITAMENTE em formato JSON com a chave "plano" contendo o
     }
   }
 }
-Não inclua nenhum texto antes ou depois do JSON.`
+Não inclua nenhum texto antes ou depois do JSON.
+
+IMPORTANTE — Risco de crédito: o resumo pode incluir a chave "limites_credito" com o uso
+de Cheque Especial e Cartão de Crédito (limite_total, limite_utilizado, percentual_uso),
+capturado na importação do extrato bancário. Se o uso do cheque especial estiver acima de
+50%, ou se o saldo estiver apertado e o uso de qualquer limite acima de 80%, você DEVE
+destacar isso em bloco_1 (analise) e bloco_2 (ação_recomendada): alerte explicitamente
+sobre o risco de recorrer ao cheque especial / juros rotativos e recomende um passo
+concreto para reduzi-lo (ex.: priorizar pagamento da fatura, cortar gastos da maior
+categoria, evitar novas parcelas). Se "limites_credito" estiver ausente ou vazio, ignore
+esta instrução.`
 
     const userPrompt = `Resumo agregado das finanças do usuário:
 ${JSON.stringify(resumo, null, 2)}`
