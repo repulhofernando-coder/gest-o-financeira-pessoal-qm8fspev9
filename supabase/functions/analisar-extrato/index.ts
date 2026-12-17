@@ -1,6 +1,12 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import {
+  fetchComRetry,
+  mensagemErroGemini,
+  mensagemErroOpenai,
+  type ResultadoChamadaIA,
+} from '../_shared/ia-retry.ts'
 
 interface ExtratoRequest {
   texto: string
@@ -17,18 +23,6 @@ function jsonErro(mensagem: string, extras: Record<string, unknown> = {}): Respo
     status: 200,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
-}
-
-// Extrai a mensagem legível do corpo de erro do provedor (OpenAI/Gemini)
-function resumirErroProvedor(errText: string): string {
-  try {
-    const parsed = JSON.parse(errText)
-    const msg = parsed?.error?.message || parsed?.message || parsed?.error?.status
-    if (msg) return String(msg)
-  } catch {
-    /* corpo não-JSON: usa trecho bruto */
-  }
-  return errText.slice(0, 200)
 }
 
 Deno.serve(async (req: Request) => {
@@ -183,32 +177,33 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
     let rawOutput = ''
 
     if (provedor === 'openai') {
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+      const resultado = await fetchComRetry(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: 'gpt-4o-mini',
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            response_format: { type: 'json_object' },
+            temperature: 0.1,
+          }),
         },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          response_format: { type: 'json_object' },
-          temperature: 0.1,
-        }),
-      })
+        'OpenAI',
+      )
 
-      if (!response.ok) {
-        const errText = await response.text()
-        console.error('OpenAI error:', errText)
-        return jsonErro(
-          `Erro na chamada da OpenAI (código ${response.status}). Verifique se a API Key da OpenAI é válida ou troque de provedor em Configurações. Detalhe: ${resumirErroProvedor(errText)}`,
-        )
+      if (!resultado.ok || !resultado.data) {
+        console.error('OpenAI error:', resultado.errText)
+        return jsonErro(mensagemErroOpenai(resultado))
       }
 
-      const openAiData = await response.json()
+      const openAiData = resultado.data as { choices?: Array<{ message?: { content?: string } }> }
       rawOutput = openAiData.choices?.[0]?.message?.content ?? '{}'
     } else {
       // Google Gemini (v1beta). gemini-2.5-flash está deprecado e roteia para gemini-3.5-flash-lite
@@ -219,32 +214,35 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       }
       partesGemini.push({ text: `${systemPrompt}\n\n${userPrompt}` })
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`
-      const response = await fetch(geminiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: partesGemini,
+      const resultado = await fetchComRetry(
+        geminiUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: partesGemini,
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.1,
             },
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
-          },
-        }),
-      })
+          }),
+        },
+        'Gemini',
+      )
 
-      if (!response.ok) {
-        const errText = await response.text()
-        console.error('Gemini error:', errText)
-        return jsonErro(
-          `Erro na chamada do Google Gemini (código ${response.status}). Verifique se a API Key do Gemini é válida ou troque de provedor em Configurações. Detalhe: ${resumirErroProvedor(errText)}`,
-        )
+      if (!resultado.ok || !resultado.data) {
+        console.error('Gemini error:', resultado.errText)
+        return jsonErro(mensagemErroGemini(resultado))
       }
 
-      const geminiData = await response.json()
+      const geminiData = resultado.data as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      }
       rawOutput = geminiData.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}'
     }
 
