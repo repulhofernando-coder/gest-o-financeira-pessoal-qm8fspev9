@@ -1,12 +1,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
-import {
-  fetchComRetry,
-  mensagemErroGemini,
-  mensagemErroOpenai,
-  type ResultadoChamadaIA,
-} from '../_shared/ia-retry.ts'
+import { fetchComRetry, mensagemErroGemini, mensagemErroOpenai } from '../_shared/ia-retry.ts'
+import { extrairTextoIA, parseJsonIA } from '../_shared/ia-json.ts'
 
 interface ExtratoRequest {
   texto: string
@@ -203,8 +199,19 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
         return jsonErro(mensagemErroOpenai(resultado))
       }
 
-      const openAiData = resultado.data as { choices?: Array<{ message?: { content?: string } }> }
-      rawOutput = openAiData.choices?.[0]?.message?.content ?? '{}'
+      const openAiData = resultado.data as {
+        choices?: Array<{ finish_reason?: string; message?: { content?: string } }>
+      }
+      rawOutput = openAiData.choices?.[0]?.message?.content ?? ''
+      if (!rawOutput.trim()) {
+        console.error(
+          'OpenAI: resposta sem conteúdo. Corpo (trecho):',
+          JSON.stringify(resultado.data).slice(0, 300),
+        )
+        return jsonErro(
+          'A IA (OpenAI) não devolveu conteúdo. Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações.',
+        )
+      }
     } else {
       // Google Gemini (v1beta). gemini-2.5-flash está deprecado e roteia para gemini-3.5-flash-lite
       // (ativo e com entrada de PDF). Partes: PDF inline (quando houver) + prompt.
@@ -241,31 +248,47 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       }
 
       const geminiData = resultado.data as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+        candidates?: Array<{
+          finishReason?: string
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> }
+        }>
       }
-      rawOutput = geminiData.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}'
+      const geminiRes = geminiData.candidates?.[0]
+      // Concatena TODAS as partes de texto (o modelo pode devolver partes de
+      // "thought"/raciocínio antes do JSON final — elas são filtradas aqui).
+      rawOutput = extrairTextoIA(geminiRes)
+      if (!rawOutput.trim()) {
+        const motivo = geminiRes?.finishReason || 'sem conteúdo'
+        console.error(
+          'Gemini: resposta sem texto utilizável. finishReason:',
+          motivo,
+          '| corpo (trecho):',
+          JSON.stringify(resultado.data).slice(0, 300),
+        )
+        return jsonErro(
+          `A IA (Gemini) não devolveu texto utilizável (motivo: ${motivo}). Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações.`,
+        )
+      }
     }
 
-    // Parse output safely
-    let parsed: {
+    // Parse robusto do JSON da IA (tolera fences de markdown/texto ao redor,
+    // extrai o objeto balanceado e diagnostica falha com trecho bruto)
+    const parseIA = parseJsonIA(rawOutput)
+    if (!parseIA.ok) {
+      console.error(
+        'Falha ao interpretar JSON da IA:',
+        parseIA.erro,
+        '| bruto (trecho):',
+        rawOutput.slice(0, 300),
+      )
+      return jsonErro(parseIA.erro!)
+    }
+    const parsed: {
       transacoes?: any[]
       lancamentos?: any[] // compat com resposta antiga da IA
       posicao_consolidada?: any
       limites?: any[]
-    } = {}
-    try {
-      parsed = JSON.parse(rawOutput)
-    } catch {
-      // attempt regex extraction if json markdown wrap exists
-      const match = rawOutput.match(/\{[\s\S]*\}/)
-      try {
-        parsed = match ? JSON.parse(match[0]) : {}
-      } catch {
-        return jsonErro(
-          'A IA retornou uma resposta em formato inesperado. Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações.',
-        )
-      }
-    }
+    } = parseIA.valor
 
     // Normalização: transações (aceita "lancamentos" legado)
     const lancamentos = Array.isArray(parsed.transacoes)

@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { fetchComRetry, mensagemErroGemini, mensagemErroOpenai } from '../_shared/ia-retry.ts'
+import { extrairTextoIA, parseJsonIA } from '../_shared/ia-json.ts'
 
 // Resposta padronizada de falha de negócio/provedor: sempre 200 + JSON {erro}
 // para o frontend exibir mensagem amigável (status não-2xx fica só p/ auth).
@@ -168,8 +169,19 @@ ${JSON.stringify(resumo, null, 2)}`
         return jsonErro(mensagemErroOpenai(resultado))
       }
 
-      const openAiData = resultado.data as { choices?: Array<{ message?: { content?: string } }> }
-      rawOutput = openAiData.choices?.[0]?.message?.content ?? '{}'
+      const openAiData = resultado.data as {
+        choices?: Array<{ finish_reason?: string; message?: { content?: string } }>
+      }
+      rawOutput = openAiData.choices?.[0]?.message?.content ?? ''
+      if (!rawOutput.trim()) {
+        console.error(
+          'OpenAI: resposta sem conteúdo. Corpo (trecho):',
+          JSON.stringify(resultado.data).slice(0, 300),
+        )
+        return jsonErro(
+          'A IA (OpenAI) não devolveu conteúdo. Tente novamente; se persistir, troque de provedor em Configurações.',
+        )
+      }
     } else {
       // Google Gemini (v1beta)
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`
@@ -200,24 +212,42 @@ ${JSON.stringify(resumo, null, 2)}`
       }
 
       const geminiData = resultado.data as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+        candidates?: Array<{
+          finishReason?: string
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> }
+        }>
       }
-      rawOutput = geminiData.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}'
-    }
-
-    let parsed: { plano?: any } = {}
-    try {
-      parsed = JSON.parse(rawOutput)
-    } catch {
-      const match = rawOutput.match(/\{[\s\S]*\}/)
-      try {
-        parsed = match ? JSON.parse(match[0]) : {}
-      } catch {
+      const geminiRes = geminiData.candidates?.[0]
+      // Concatena TODAS as partes de texto (o modelo pode devolver partes de
+      // "thought"/raciocínio antes do JSON final — elas são filtradas aqui).
+      rawOutput = extrairTextoIA(geminiRes)
+      if (!rawOutput.trim()) {
+        const motivo = geminiRes?.finishReason || 'sem conteúdo'
+        console.error(
+          'Gemini: resposta sem texto utilizável. finishReason:',
+          motivo,
+          '| corpo (trecho):',
+          JSON.stringify(resultado.data).slice(0, 300),
+        )
         return jsonErro(
-          'A IA retornou uma resposta em formato inesperado. Tente novamente; se persistir, troque de provedor em Configurações.',
+          `A IA (Gemini) não devolveu texto utilizável (motivo: ${motivo}). Tente novamente; se persistir, troque de provedor em Configurações.`,
         )
       }
     }
+
+    // Parse robusto do JSON da IA (tolera fences de markdown/texto ao redor,
+    // extrai o objeto balanceado e diagnostica falha com trecho bruto)
+    const parseIA = parseJsonIA(rawOutput)
+    if (!parseIA.ok) {
+      console.error(
+        'Falha ao interpretar JSON da IA:',
+        parseIA.erro,
+        '| bruto (trecho):',
+        rawOutput.slice(0, 300),
+      )
+      return jsonErro(parseIA.erro!)
+    }
+    const parsed: { plano?: any } = parseIA.valor
 
     return new Response(JSON.stringify({ plano: parsed.plano }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
