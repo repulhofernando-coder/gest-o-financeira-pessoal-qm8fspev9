@@ -257,6 +257,26 @@ export const transacoesService = {
     if (error) throw error
     return data?.length || 0
   },
+
+  // Reclassificação em lote: troca o TEXTO da categoria de todas as
+  // transações cujos ids foram passados (a coluna categoria não é FK —
+  // o texto vem do catálogo da tela Categorias). O isolamento por usuário
+  // continua garantido pela policy RLS transacoes_update_own, que filtra
+  // o UPDATE por auth.uid().
+  async alterarCategoriaEmLote(ids: string[], categoria: string): Promise<number> {
+    if (!ids.length) return 0
+    const nomeLimpo = categoria.trim()
+    if (!nomeLimpo) throw new Error('Informe a categoria de destino')
+
+    const { data, error } = await db
+      .from('transacoes')
+      .update({ categoria: nomeLimpo })
+      .in('id', ids)
+      .select('id')
+
+    if (error) throw error
+    return data?.length || 0
+  },
 }
 
 export const categoriasService = {

@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { Plus, Upload, Search, Trash2, X, AlertCircle } from 'lucide-react'
+import { Plus, Upload, Search, Trash2, X, AlertCircle, Tags } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -25,19 +26,28 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { useFiltro } from '@/hooks/use-filtro'
-import { transacoesService, contasService } from '@/services/api'
-import { Transacao, Conta, CATEGORIAS_LISTA } from '@/types/models'
-import { formatMoeda } from '@/lib/format'
+import { transacoesService, contasService, categoriasService, regrasService } from '@/services/api'
+import { Transacao, Conta, Categoria, CATEGORIAS_LISTA } from '@/types/models'
+import { formatMoeda, MESES_PT_BR } from '@/lib/format'
 import { ModalTransacao } from '@/components/ModalTransacao'
 import { ModalImportarExtrato } from '@/components/ModalImportarExtrato'
 import { TabelaTransacoes } from '@/components/transacoes/TabelaTransacoes'
 
 export default function Transacoes() {
-  const { mes, ano, contaId, setContaId } = useFiltro()
+  // O filtro global (topbar do Layout) não é usado nesta tela: ela tem
+  // filtros de período próprios — incluindo "Todos os Meses", que não existe
+  // no seletor global.
+  const { contaId, setContaId } = useFiltro()
 
   const [transacoes, setTransacoes] = useState<Transacao[]>([])
   const [contas, setContas] = useState<Conta[]>([])
+  const [categorias, setCategorias] = useState<Categoria[]>([])
   const [loading, setLoading] = useState(true)
+
+  // Filtro de período: 'todos' = histórico completo (Todos os Meses);
+  // caso contrário, o filtro local de mês/ano da tela (começa no mês atual).
+  const [mesFiltro, setMesFiltro] = useState<number | 'todos'>(new Date().getMonth() + 1)
+  const [anoFiltro, setAnoFiltro] = useState<number>(new Date().getFullYear())
 
   // Filtros locais adicionais
   const [tipoFiltro, setTipoFiltro] = useState<string>('todos')
@@ -56,6 +66,10 @@ export default function Transacoes() {
   const [confirmacaoMassaOpen, setConfirmacaoMassaOpen] = useState(false)
   const [excluindoMassa, setExcluindoMassa] = useState(false)
 
+  // Reclassificação em lote
+  const [categoriaLote, setCategoriaLote] = useState<string>('')
+  const [aplicandoLote, setAplicandoLote] = useState(false)
+
   // Paginação: 12 itens por página
   const [paginaAtual, setPaginaAtual] = useState(1)
   const ITENS_POR_PAGINA = 12
@@ -64,13 +78,26 @@ export default function Transacoes() {
     document.title = 'Transações | FinPessoal'
   }, [])
 
+  // Catálogo de categorias da tela /categorias — alimenta o filtro e a
+  // reclassificação em lote.
+  useEffect(() => {
+    categoriasService
+      .listar()
+      .then((lista) => {
+        setCategorias(lista)
+        if (lista.length > 0) setCategoriaLote(lista[0].nome)
+      })
+      .catch((err) => console.error('Erro ao carregar categorias:', err))
+  }, [])
+
   const carregarDados = async () => {
     try {
       setLoading(true)
       const [transData, contasData] = await Promise.all([
         transacoesService.listar({
-          mes,
-          ano,
+          // 'todos' não filtra por mês no service — traz o histórico completo
+          mes: mesFiltro === 'todos' ? undefined : mesFiltro,
+          ano: mesFiltro === 'todos' ? undefined : anoFiltro,
           contaId,
           tipo: tipoFiltro,
           categoria: categoriaFiltro,
@@ -97,7 +124,7 @@ export default function Transacoes() {
     const handleAtualizar = () => carregarDados()
     window.addEventListener('transacao-atualizada', handleAtualizar)
     return () => window.removeEventListener('transacao-atualizada', handleAtualizar)
-  }, [mes, ano, contaId, tipoFiltro, categoriaFiltro, statusFiltro])
+  }, [mesFiltro, anoFiltro, contaId, tipoFiltro, categoriaFiltro, statusFiltro])
 
   const transacoesFiltradas = useMemo(() => {
     if (!buscaTexto.trim()) return transacoes
@@ -106,6 +133,16 @@ export default function Transacoes() {
       (t) => t.descricao.toLowerCase().includes(term) || t.categoria.toLowerCase().includes(term),
     )
   }, [transacoes, buscaTexto])
+
+  // Anos exibidos no filtro: do ano do lançamento mais antigo até o atual.
+  const anosDisponiveis = useMemo(() => {
+    const anos = new Set<number>([new Date().getFullYear()])
+    transacoes.forEach((t) => {
+      const anoTx = Number((t.data || '').slice(0, 4))
+      if (!Number.isNaN(anoTx) && anoTx > 2000) anos.add(anoTx)
+    })
+    return Array.from(anos).sort((a, b) => b - a)
+  }, [transacoes])
 
   const totalPaginas = Math.max(1, Math.ceil(transacoesFiltradas.length / ITENS_POR_PAGINA))
   const itensPaginados = useMemo(() => {
@@ -129,6 +166,7 @@ export default function Transacoes() {
     setContaId('todas')
     setBuscaTexto('')
     setIdsSelecionados(new Set())
+    setMesFiltro('todos')
   }
 
   const handleConfirmarExclusao = async () => {
@@ -167,6 +205,47 @@ export default function Transacoes() {
       }
       return next
     })
+  }
+
+  // Reclassificação em lote: atualiza o texto `categoria` de todas as
+  // transações selecionadas e grava regra de aprendizado (descrição →
+  // categoria) quando TODAS as selecionadas compartilham a mesma descrição —
+  // mesmo comportamento da importação por extrato (regrasService.salvarRegra).
+  const handleAlterarCategoriaLote = async () => {
+    if (!categoriaLote.trim()) {
+      toast.error('Selecione a categoria de destino')
+      return
+    }
+    const ids = Array.from(idsSelecionados)
+    if (!ids.length) return
+
+    setAplicandoLote(true)
+    try {
+      const atualizadas = await transacoesService.alterarCategoriaEmLote(ids, categoriaLote)
+
+      // Regra de aprendizado: só faz sentido quando a descrição é a mesma em
+      // todas as selecionadas (caso típico: ajustar a importação de um mesmo
+      // lançamento recorrente). Descrições distintas não geram regra.
+      const descricoes = new Set(selecionadas.map((t) => (t.descricao || '').trim().toLowerCase()))
+      if (descricoes.size === 1) {
+        const descricao = descricoes.values().next().value as string
+        if (descricao) await regrasService.salvarRegra(descricao, categoriaLote)
+      }
+
+      toast.success(
+        atualizadas === 1
+          ? `1 transação reclassificada como "${categoriaLote}".`
+          : `${atualizadas} transações reclassificadas como "${categoriaLote}".`,
+      )
+      setIdsSelecionados(new Set())
+      setCategoriaLote('')
+      carregarDados()
+    } catch (err: any) {
+      console.error(err)
+      toast.error(err?.message || 'Erro ao alterar a categoria das transações selecionadas')
+    } finally {
+      setAplicandoLote(false)
+    }
   }
 
   const handleConfirmarExclusaoMassa = async () => {
@@ -229,7 +308,57 @@ export default function Transacoes() {
 
       {/* Barra de Filtros */}
       <Card className="rounded-2xl border shadow-sm bg-card p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+          {/* Filtro de Período: Todos os Meses ou mês+ano específicos */}
+          <div className="lg:col-span-2 grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="filtro-mes" className="sr-only">
+                Mês
+              </Label>
+              <Select
+                value={mesFiltro === 'todos' ? 'todos' : String(mesFiltro)}
+                onValueChange={(val) => setMesFiltro(val === 'todos' ? 'todos' : Number(val))}
+              >
+                <SelectTrigger id="filtro-mes" className="h-9 text-xs rounded-xl" aria-label="Mês">
+                  <SelectValue placeholder="Mês" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos os Meses</SelectItem>
+                  {MESES_PT_BR.map((m) => (
+                    <SelectItem key={m.valor} value={String(m.valor)}>
+                      {m.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="filtro-ano" className="sr-only">
+                Ano
+              </Label>
+              <Select
+                value={String(anoFiltro)}
+                onValueChange={(val) => setAnoFiltro(Number(val))}
+                disabled={mesFiltro === 'todos'}
+              >
+                <SelectTrigger
+                  id="filtro-ano"
+                  className="h-9 text-xs rounded-xl data-[disabled]:opacity-50"
+                  aria-label="Ano"
+                >
+                  <SelectValue placeholder="Ano" />
+                </SelectTrigger>
+                <SelectContent>
+                  {anosDisponiveis.map((a) => (
+                    <SelectItem key={a} value={String(a)}>
+                      {a}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
           {/* Busca por texto */}
           <div className="relative lg:col-span-2">
             <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
@@ -258,7 +387,7 @@ export default function Transacoes() {
             </Select>
           </div>
 
-          {/* Filtro Categoria */}
+          {/* Filtro Categoria (catálogo do usuário, tela /categorias) */}
           <div>
             <Select value={categoriaFiltro} onValueChange={setCategoriaFiltro}>
               <SelectTrigger className="h-9 text-xs rounded-xl">
@@ -266,11 +395,17 @@ export default function Transacoes() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="todas">Todas Categorias</SelectItem>
-                {CATEGORIAS_LISTA.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
+                {categorias.length > 0
+                  ? categorias.map((c) => (
+                      <SelectItem key={c.id} value={c.nome}>
+                        {c.nome}
+                      </SelectItem>
+                    ))
+                  : CATEGORIAS_LISTA.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {c}
+                      </SelectItem>
+                    ))}
               </SelectContent>
             </Select>
           </div>
@@ -319,7 +454,49 @@ export default function Transacoes() {
               Valor total: <strong>{formatMoeda(valorTotalSelecionado)}</strong>
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Reclassificação em lote */}
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="categoria-lote" className="sr-only">
+                Nova categoria para as transações selecionadas
+              </Label>
+              <Select
+                value={categoriaLote}
+                onValueChange={setCategoriaLote}
+                disabled={aplicandoLote || excluindoMassa}
+              >
+                <SelectTrigger
+                  id="categoria-lote"
+                  className="h-9 w-[180px] text-xs rounded-xl bg-card"
+                >
+                  <SelectValue placeholder="Nova categoria…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {categorias.length > 0
+                    ? categorias.map((c) => (
+                        <SelectItem key={c.id} value={c.nome}>
+                          {c.nome}
+                        </SelectItem>
+                      ))
+                    : CATEGORIAS_LISTA.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleAlterarCategoriaLote}
+                disabled={aplicandoLote || excluindoMassa || !categoriaLote.trim()}
+                className="rounded-xl gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600"
+              >
+                <Tags className="size-3.5" />
+                {aplicandoLote ? 'Aplicando…' : 'Alterar categoria'}
+              </Button>
+            </div>
+
             <Button
               variant="outline"
               size="sm"
@@ -395,6 +572,14 @@ export default function Transacoes() {
           />
         )}
       </Card>
+
+      {/* Indicador do período ativo (feedback do filtro "Todos os Meses") */}
+      {!loading && transacoesFiltradas.length > 0 && mesFiltro === 'todos' && (
+        <p className="text-xs text-muted-foreground text-center">
+          Exibindo o histórico completo: {transacoesFiltradas.length} lançamentos de todos os
+          períodos.
+        </p>
+      )}
 
       {/* Modal Manual */}
       <ModalTransacao
