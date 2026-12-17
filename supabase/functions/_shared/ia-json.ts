@@ -37,6 +37,64 @@ export function extrairTextoGemini(data: RespostaGemini | unknown): string {
   return pensamentos.length ? pensamentos[pensamentos.length - 1] : ''
 }
 
+export interface ExtracaoTextoGemini {
+  texto: string
+  /** 'normal' = partes sem thought; 'thought' = só havia partes de raciocínio; 'vazio' = nada utilizável */
+  fonte: 'normal' | 'thought' | 'vazio'
+}
+
+/** Separa as partes de texto de um candidate em texto normal e texto de raciocínio. */
+function textosDeParts(parts: Array<{ text?: string; thought?: boolean }> | undefined): {
+  normal: string
+  thought: string
+} {
+  if (!Array.isArray(parts)) return { normal: '', thought: '' }
+  const normais: string[] = []
+  const pensamentos: string[] = []
+  for (const p of parts) {
+    if (!p || typeof p.text !== 'string' || p.text.trim() === '') continue
+    if (p.thought) pensamentos.push(p.text)
+    else normais.push(p.text)
+  }
+  return { normal: normais.join('\n'), thought: pensamentos.join('\n') }
+}
+
+/**
+ * Extração ROBUSTA do texto do Gemini:
+ * 1) primeiro candidate com partes de texto "normais" (sem thought);
+ * 2) senão, VARRE TODOS os candidates procurando partes normais;
+ * 3) senão, fallback: usa o texto das partes marcadas como thought
+ *    (o JSON pode ter sido devolvido inteiro como raciocínio);
+ * 4) senão, vazio (o chamador monta o erro com trecho bruto).
+ */
+export function extrairTextoGeminiRobusto(data: RespostaGemini | unknown): ExtracaoTextoGemini {
+  const candidates = (data as RespostaGemini)?.candidates
+  if (Array.isArray(candidates)) {
+    // 1) e 2): primeiro candidate com texto normal (inclui o candidates[0])
+    for (const cand of candidates) {
+      const t = textosDeParts(cand?.content?.parts)
+      if (t.normal.trim()) return { texto: t.normal, fonte: 'normal' }
+    }
+    // 3): fallback — partes thought podem conter o JSON útil
+    for (const cand of candidates) {
+      const t = textosDeParts(cand?.content?.parts)
+      if (t.thought.trim()) return { texto: t.thought, fonte: 'thought' }
+    }
+  }
+  return { texto: '', fonte: 'vazio' }
+}
+
+/** Trecho bruto (até ~300 chars) da resposta recebida, para diagnóstico no erro. */
+export function trechoBrutoResposta(data: unknown, max = 300): string {
+  try {
+    const json = JSON.stringify(data)
+    if (!json || json === 'undefined') return '[resposta não serializável]'
+    return json.slice(0, max)
+  } catch {
+    return '[resposta não serializável]'
+  }
+}
+
 /** Remove cercas de markdown (```json ... ```) e espaços das bordas. */
 function removerCercasMarkdown(texto: string): string {
   return texto

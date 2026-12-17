@@ -2,7 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { fetchComRetry, mensagemErroGemini, mensagemErroOpenai } from '../_shared/ia-retry.ts'
-import { extrairTextoIA, parseJsonIA } from '../_shared/ia-json.ts'
+import { extrairTextoGeminiRobusto, parseJsonIA, trechoBrutoResposta } from '../_shared/ia-json.ts'
 
 interface ExtratoRequest {
   texto: string
@@ -254,19 +254,26 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
         }>
       }
       const geminiRes = geminiData.candidates?.[0]
-      // Concatena TODAS as partes de texto (o modelo pode devolver partes de
-      // "thought"/raciocínio antes do JSON final — elas são filtradas aqui).
-      rawOutput = extrairTextoIA(geminiRes)
+      // Extração robusta: partes normais primeiro (candidates[0] e depois os
+      // demais candidates); se só houver partes thought/raciocínio, usa-as como
+      // fallback — o JSON pode ter sido devolvido inteiro como raciocínio.
+      const extracao = extrairTextoGeminiRobusto(geminiData)
+      rawOutput = extracao.texto
       if (!rawOutput.trim()) {
         const motivo = geminiRes?.finishReason || 'sem conteúdo'
+        const trecho = trechoBrutoResposta(resultado.data)
         console.error(
           'Gemini: resposta sem texto utilizável. finishReason:',
           motivo,
+          '| fonte:',
+          extracao.fonte,
           '| corpo (trecho):',
-          JSON.stringify(resultado.data).slice(0, 300),
+          trecho,
         )
         return jsonErro(
-          `A IA (Gemini) não devolveu texto utilizável (motivo: ${motivo}). Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações.`,
+          `A IA (Gemini) não devolveu texto utilizável (motivo: ${motivo}). ` +
+            `Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações. ` +
+            `Resposta recebida (início): "${trecho}"`,
         )
       }
     }
