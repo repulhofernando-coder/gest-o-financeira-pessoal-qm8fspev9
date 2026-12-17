@@ -49,6 +49,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 import { configuracoesService, contasService } from '@/services/api'
 import { Conta } from '@/types/models'
+import { ZonaPerigo } from '@/components/Configuracoes/ZonaPerigo'
 
 const configIaSchema = z.object({
   provedor_ia: z.enum(['gemini', 'openai']),
@@ -488,6 +489,9 @@ export default function Configuracoes() {
           </Form>
         </DialogContent>
       </Dialog>
+
+      {/* Seção 3: Zona de Perigo — limpeza total dos dados */}
+      <ZonaPerigo />
     </div>
   )
 }

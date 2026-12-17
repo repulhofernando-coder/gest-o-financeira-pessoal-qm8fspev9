@@ -221,6 +221,46 @@ export const transacoesService = {
   },
 }
 
+// Limpeza total: apaga TODAS as informações financeiras do usuário logado
+// (transações, investimentos, orçamentos e saldos/limites salvos na
+// importação). O isolamento por usuário é garantido pelas policies RLS
+// *_delete_own de cada tabela, que filtram o DELETE por auth.uid().
+// Preserva de propósito: contas, regras_categorizacao (aprendizado da IA) e
+// a configuração de provedor/API Key — a importação pode recomeçar do zero
+// com o aprendizado intacto.
+export const limpezaService = {
+  async limparTudo(): Promise<{
+    transacoes: number
+    investimentos: number
+    orcamentos: number
+    limites: number
+  }> {
+    const [transacoes, investimentos, orcamentos, limites] = await Promise.all([
+      db.from('transacoes').delete().neq('id', '00000000-0000-0000-0000-000000000000').select('id'),
+      db
+        .from('investimentos')
+        .delete()
+        .neq('id', '00000000-0000-0000-0000-000000000000')
+        .select('id'),
+      db.from('orcamentos').delete().neq('id', '00000000-0000-0000-0000-000000000000').select('id'),
+      db.from('limites_credito').delete().select('id'),
+    ])
+
+    // Com RLS ativa, um DELETE sem correspondência não é erro — mas erros
+    // reais (rede, permissão) precisam vir à tona em vez de um "sucesso" falso.
+    for (const r of [transacoes, investimentos, orcamentos, limites]) {
+      if (r.error) throw r.error
+    }
+
+    return {
+      transacoes: transacoes.data?.length || 0,
+      investimentos: investimentos.data?.length || 0,
+      orcamentos: orcamentos.data?.length || 0,
+      limites: limites.data?.length || 0,
+    }
+  },
+}
+
 export const regrasService = {
   async listar(): Promise<RegraCategorizacao[]> {
     const { data, error } = await db

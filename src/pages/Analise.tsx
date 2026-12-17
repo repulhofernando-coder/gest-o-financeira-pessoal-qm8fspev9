@@ -91,6 +91,18 @@ export default function Analise() {
     carregarDados()
   }, [mes, ano, periodo])
 
+  // Recarrega em tempo real após exclusão (individual ou em massa) ou limpeza
+  // total dos dados — sem precisar de F5. O plano da IA é descartado porque
+  // foi gerado a partir de transações que podem não existir mais.
+  useEffect(() => {
+    const handleAtualizar = () => {
+      setPlanoIA(null)
+      carregarDados()
+    }
+    window.addEventListener('transacao-atualizada', handleAtualizar)
+    return () => window.removeEventListener('transacao-atualizada', handleAtualizar)
+  }, [])
+
   // Cálculos do período selecionado
   const totalDespesasPeriodo = useMemo(() => {
     return transacoesPeriodo
