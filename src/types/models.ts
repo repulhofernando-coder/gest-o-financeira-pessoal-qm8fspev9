@@ -39,6 +39,18 @@ export const CATEGORIAS_CORES: Record<CategoriaTransacao, string> = {
   Outros: '#6366F1', // Índigo
 }
 
+// Categoria centralizada na tela Categorias. As tabelas consumidoras
+// (transacoes, orcamentos, regras_categorizacao) continuam guardando a
+// categoria como TEXTO — a tabela categorias é o catálogo do usuário.
+export interface Categoria {
+  id: string
+  user_id: string
+  nome: string
+  cor: string
+  descricao: string | null
+  created_at: string
+}
+
 export interface Profile {
   id: string
   nome: string

@@ -11,6 +11,7 @@ import Transacoes from '@/pages/Transacoes'
 import Analise from '@/pages/Analise'
 import Investimentos from '@/pages/Investimentos'
 import Orcamentos from '@/pages/Orcamentos'
+import Categorias from '@/pages/Categorias'
 import Configuracoes from '@/pages/Configuracoes'
 import Administracao from '@/pages/Administracao'
 import Login from '@/pages/Login'
@@ -37,6 +38,7 @@ export default function App() {
                 <Route path="/analise" element={<Analise />} />
                 <Route path="/investimentos" element={<Investimentos />} />
                 <Route path="/orcamentos" element={<Orcamentos />} />
+                <Route path="/categorias" element={<Categorias />} />
                 <Route path="/configuracoes" element={<Configuracoes />} />
                 <Route element={<AdminRoute />}>
                   <Route path="/admin" element={<Administracao />} />

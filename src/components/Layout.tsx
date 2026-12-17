@@ -13,6 +13,7 @@ import {
   Wallet,
   Coins,
   ShieldCheck,
+  Tags,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
@@ -39,6 +40,7 @@ const navItems = [
   { to: '/analise', label: 'Análise & IA', icon: TrendingUp },
   { to: '/investimentos', label: 'Investimentos', icon: PieChart },
   { to: '/orcamentos', label: 'Orçamentos', icon: Target },
+  { to: '/categorias', label: 'Categorias', icon: Tags },
   { to: '/configuracoes', label: 'Configurações', icon: Settings },
   { to: '/admin', label: 'Administração', icon: ShieldCheck, apenasAdmin: true },
 ]
@@ -172,6 +174,8 @@ export default function Layout() {
         return 'Carteira de Investimentos'
       case '/orcamentos':
         return 'Orçamentos Mensais'
+      case '/categorias':
+        return 'Categorias'
       case '/configuracoes':
         return 'Configurações do Sistema'
       case '/admin':

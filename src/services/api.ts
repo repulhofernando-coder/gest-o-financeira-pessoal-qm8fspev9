@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase/client'
 import {
+  Categoria,
   Conta,
   Transacao,
   Investimento,
@@ -255,6 +256,177 @@ export const transacoesService = {
     const { data, error } = await db.from('transacoes').delete().in('id', ids).select('id')
     if (error) throw error
     return data?.length || 0
+  },
+}
+
+export const categoriasService = {
+  async listar(): Promise<Categoria[]> {
+    const { data, error } = await db
+      .from('categorias')
+      .select('*')
+      .order('nome', { ascending: true })
+    if (error) throw error
+    return (data as Categoria[]) || []
+  },
+
+  async criar(dados: { nome: string; cor: string; descricao?: string | null }): Promise<Categoria> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+
+    const nomeLimpo = dados.nome.trim()
+    if (!nomeLimpo) throw new Error('O nome da categoria é obrigatório')
+
+    // Validação de duplicado case-insensitive (também garantida pelo índice
+    // único uq_categorias_user_nome_lower no banco)
+    const { data: existente } = await db
+      .from('categorias')
+      .select('id')
+      .ilike('nome', nomeLimpo)
+      .maybeSingle()
+    if (existente) {
+      throw new Error(`Já existe uma categoria com o nome "${nomeLimpo}".`)
+    }
+
+    const { data, error } = await db
+      .from('categorias')
+      .insert({
+        user_id: user.id,
+        nome: nomeLimpo,
+        cor: dados.cor,
+        descricao: dados.descricao?.trim() || null,
+      })
+      .select()
+      .single()
+
+    if (error) {
+      // 23505 = violação do índice único (corrida benigna)
+      if (error.code === '23505') {
+        throw new Error(`Já existe uma categoria com o nome "${nomeLimpo}".`)
+      }
+      throw error
+    }
+    return data as Categoria
+  },
+
+  async atualizar(
+    id: string,
+    dados: { nome: string; cor: string; descricao?: string | null },
+    nomeAnterior: string,
+  ): Promise<Categoria> {
+    const nomeLimpo = dados.nome.trim()
+    if (!nomeLimpo) throw new Error('O nome da categoria é obrigatório')
+
+    const { data: existente } = await db
+      .from('categorias')
+      .select('id')
+      .ilike('nome', nomeLimpo)
+      .neq('id', id)
+      .maybeSingle()
+    if (existente) {
+      throw new Error(`Já existe uma categoria com o nome "${nomeLimpo}".`)
+    }
+
+    const { data, error } = await db
+      .from('categorias')
+      .update({
+        nome: nomeLimpo,
+        cor: dados.cor,
+        descricao: dados.descricao?.trim() || null,
+      })
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) {
+      if (error.code === '23505') {
+        throw new Error(`Já existe uma categoria com o nome "${nomeLimpo}".`)
+      }
+      throw error
+    }
+
+    // O catálogo centraliza as categorias, mas as tabelas consumidoras guardam
+    // o TEXTO — renomear propaga para transações, orçamentos e regras, senão
+    // as transações existentes continuariam apontando para o nome antigo.
+    if (nomeAnterior && nomeLimpo !== nomeAnterior) {
+      const [t, o, r] = await Promise.all([
+        db
+          .from('transacoes')
+          .update({ categoria: nomeLimpo })
+          .eq('categoria', nomeAnterior)
+          .select('id'),
+        db
+          .from('orcamentos')
+          .update({ categoria: nomeLimpo })
+          .eq('categoria', nomeAnterior)
+          .select('id'),
+        db
+          .from('regras_categorizacao')
+          .update({ categoria: nomeLimpo })
+          .eq('categoria', nomeAnterior)
+          .select('id'),
+      ])
+      for (const res of [t, o, r]) {
+        if (res.error) throw res.error
+      }
+    }
+
+    return data as Categoria
+  },
+
+  async excluir(id: string): Promise<void> {
+    const { error } = await db.from('categorias').delete().eq('id', id)
+    if (error) throw error
+  },
+
+  // Remapeamento: transfere o texto das transações/orçamentos/regras de uma
+  // categoria para outra antes da exclusão (RLS filtra pelo dono).
+  async mapearTransacoes(nomeDe: string, nomePara: string): Promise<number> {
+    if (!nomeDe || !nomePara || nomeDe === nomePara) return 0
+
+    const [t, o, r] = await Promise.all([
+      db.from('transacoes').update({ categoria: nomePara }).eq('categoria', nomeDe).select('id'),
+      db.from('orcamentos').update({ categoria: nomePara }).eq('categoria', nomeDe).select('id'),
+      db
+        .from('regras_categorizacao')
+        .update({ categoria: nomePara })
+        .eq('categoria', nomeDe)
+        .select('id'),
+    ])
+    for (const res of [t, o, r]) {
+      if (res.error) throw res.error
+    }
+    return (t.data?.length || 0) + (o.data?.length || 0) + (r.data?.length || 0)
+  },
+
+  // Contadores da tela: nº de transações por categoria (texto) e total gasto
+  // (soma dos VALORES POSITIVOS de despesa) no mês atual.
+  async contadores(): Promise<Record<string, { qtd: number; totalMes: number }>> {
+    const agora = new Date()
+    const mesStr = String(agora.getMonth() + 1).padStart(2, '0')
+    const inicio = `${agora.getFullYear()}-${mesStr}-01`
+    const ultimoDia = new Date(agora.getFullYear(), agora.getMonth() + 1, 0).getDate()
+    const fim = `${agora.getFullYear()}-${mesStr}-${String(ultimoDia).padStart(2, '0')}`
+
+    const { data, error } = await db
+      .from('transacoes')
+      .select('categoria, valor, tipo, data')
+      .eq('tipo', 'despesa')
+      .gte('data', inicio)
+      .lte('data', fim)
+
+    if (error) throw error
+
+    const mapa: Record<string, { qtd: number; totalMes: number }> = {}
+    for (const t of (data as any[]) || []) {
+      const nome = (t.categoria || '').trim()
+      if (!nome) continue
+      if (!mapa[nome]) mapa[nome] = { qtd: 0, totalMes: 0 }
+      mapa[nome].qtd += 1
+      mapa[nome].totalMes += Number(t.valor) || 0
+    }
+    return mapa
   },
 }
 
