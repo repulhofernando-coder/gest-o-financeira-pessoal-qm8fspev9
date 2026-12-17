@@ -35,17 +35,19 @@ import {
 } from '@/components/ui/table'
 
 import { useFiltro } from '@/hooks/use-filtro'
-import { transacoesService, aiService, limitesService } from '@/services/api'
+import { transacoesService, aiService, limitesService, contasService } from '@/services/api'
 import {
   Transacao,
   PlanoConsultorIA,
   LimiteCredito,
+  Conta,
   CATEGORIAS_CORES,
   CategoriaTransacao,
 } from '@/types/models'
 import { formatMoeda, MESES_PT_BR } from '@/lib/format'
 import { calcularJanela, agregarTransacoes, tipoExibeMedias, rotuloPeriodo } from '@/lib/periodo'
 import { projetarFluxoFuturo, ItemCategoriaProjecao } from '@/lib/projecao-fluxo'
+import { montarSituacaoFinanceira } from '@/lib/situacao-financeira'
 
 export default function Analise() {
   const { mes, ano, periodo } = useFiltro()
@@ -57,6 +59,7 @@ export default function Analise() {
   const [analisandoIA, setAnalisandoIA] = useState(false)
   const [planoIA, setPlanoIA] = useState<PlanoConsultorIA | null>(null)
   const [limites, setLimites] = useState<LimiteCredito[]>([])
+  const [contas, setContas] = useState<Conta[]>([])
 
   useEffect(() => {
     document.title = 'Análise & Consultor de IA | FinPessoal'
@@ -68,17 +71,19 @@ export default function Analise() {
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [periodoData, todasData, limitesData] = await Promise.all([
+      const [periodoData, todasData, limitesData, contasData] = await Promise.all([
         transacoesService.listar({
           dataInicio: janela.dataInicio,
           dataFim: janela.dataFim,
         }),
         transacoesService.listar(),
         limitesService.listar(),
+        contasService.listar(),
       ])
       setTransacoesPeriodo(periodoData)
       setTodasTransacoes(todasData)
       setLimites(limitesData || [])
+      setContas(contasData || [])
     } catch (err: any) {
       console.error(err)
       toast.error('Erro ao carregar dados de análise')
@@ -270,6 +275,10 @@ export default function Analise() {
           media_mensal: r.mediaMensal,
         })),
         parcelas_futuras_total: parcelasComprometidas.totalComprometido,
+        // Situação real: saldo_real das contas (pode ser negativo = dívida/cheque
+        // especial) e resultado acumulado de todo o histórico. O plano deve partir
+        // deles, não só do resultado do período acima.
+        situacao_financeira: montarSituacaoFinanceira(contas, todasTransacoes),
         // Dados de limite capturados na importação do extrato (para alertar risco de cheque especial)
         limites_credito: limites.map((l) => ({
           produto: l.produto,

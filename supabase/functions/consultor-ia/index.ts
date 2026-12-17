@@ -23,6 +23,23 @@ interface ConsultorRequest {
     top_estabelecimentos: Array<{ descricao: string; total: number; ocorrencias: number }>
     recorrencias?: Array<{ descricao: string; media_mensal: number }>
     parcelas_futuras_total?: number
+    situacao_financeira?: {
+      conta_corrente_principal: {
+        nome: string
+        instituicao: string
+        saldo_real: number | null
+      } | null
+      contas: Array<{ nome: string; instituicao: string; tipo: string; saldo_real: number | null }>
+      total_receitas_historico: number
+      total_despesas_historico: number
+      resultado_acumulado_historico: number
+    }
+    limites_credito?: Array<{
+      produto: string
+      limite_total: number
+      limite_utilizado: number
+      percentual_uso: number
+    }>
   }
 }
 
@@ -126,6 +143,21 @@ Você DEVE responder ESTRITAMENTE em formato JSON com a chave "plano" contendo o
   }
 }
 Não inclua nenhum texto antes ou depois do JSON.
+
+IMPORTANTE — Situação real do usuário: o resumo pode incluir a chave "situacao_financeira"
+com o saldo_real de cada conta (conta_corrente_principal e contas) e o resultado_acumulado_historico
+(todas as receitas menos todas as despesas de TODO o histórico). O saldo_real pode ser NEGATIVO,
+o que indica dívida, cheque especial em uso ou conta no vermelho. Regras obrigatórias:
+- A meta de economia e o plano DEVEM partir do saldo real da conta e do resultado acumulado,
+  e NÃO do resultado positivo (ou negativo) do período filtrado ("saldo" do resumo). O resultado
+  do período é só um recorte: nunca trate um saldo positivo do mês como dinheiro disponível se o
+  saldo real ou o acumulado forem negativos.
+- Se o saldo real ou o resultado acumulado forem negativos, mencione explicitamente essa dívida
+  no bloco_1 (analise) e priorize, no bloco_3 (justificativa), QUITAR/ZERAR o saldo negativo antes
+  de definir uma meta de economia nova; a meta em R$ deve ser o valor destinado a sair do vermelho
+  (ou, se já não houver dívida, a economia necessária para manter o saldo positivo).
+- Nunca projete economia de um valor que não existe na conta: cite os valores reais recebidos.
+Se "situacao_financeira" estiver ausente, use apenas o resumo do período.
 
 IMPORTANTE — Risco de crédito: o resumo pode incluir a chave "limites_credito" com o uso
 de Cheque Especial e Cartão de Crédito (limite_total, limite_utilizado, percentual_uso),
