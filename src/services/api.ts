@@ -353,6 +353,17 @@ export const configuracoesService = {
   },
 }
 
+// Reconhece falha de rede no nível do fetch do navegador (TypeError: Failed to
+// fetch, Load failed etc.) — a exceção NÃO vem como `error` do invoke, e sim
+// lançada. Retorna mensagem amigável em pt-BR; null quando não é falha de rede.
+function mensagemFalhaRede(e: unknown): string | null {
+  const msg = e instanceof Error ? e.message : String(e ?? '')
+  if (/failed to fetch|load failed|networkerror|network request failed|fetch failed/i.test(msg)) {
+    return 'Falha de comunicação com o servidor de análise. Verifique sua conexão e tente novamente.'
+  }
+  return null
+}
+
 export const aiService = {
   async analisarExtrato(params: {
     texto: string
@@ -360,9 +371,20 @@ export const aiService = {
     tipo_documento: string
     pdf_base64?: string
   }): Promise<{ lancamentos: any[] } & SaldosLimitesExtrato> {
-    const { data, error } = await db.functions.invoke('analisar-extrato', {
-      body: params,
-    })
+    let data, error
+    try {
+      const resp = await db.functions.invoke('analisar-extrato', { body: params })
+      data = resp.data
+      error = resp.error
+    } catch (e) {
+      // Falha de rede (Failed to fetch etc.): loga o erro real e devolve
+      // mensagem amigável — nunca o texto cru do navegador ao usuário.
+      console.error('Falha de rede ao invocar analisar-extrato:', e)
+      throw new Error(
+        mensagemFalhaRede(e) ||
+          'Erro ao comunicar com a IA para analisar extrato. Tente novamente ou troque de provedor em Configurações.',
+      )
+    }
 
     if (error) {
       // Erro não-2xx da edge function: o corpo traz a mensagem amigável
@@ -397,9 +419,17 @@ export const aiService = {
   },
 
   async consultarIA(resumo: any): Promise<{ plano: PlanoConsultorIA }> {
-    const { data, error } = await db.functions.invoke('consultor-ia', {
-      body: { resumo },
-    })
+    let data, error
+    try {
+      const resp = await db.functions.invoke('consultor-ia', { body: { resumo } })
+      data = resp.data
+      error = resp.error
+    } catch (e) {
+      console.error('Falha de rede ao invocar consultor-ia:', e)
+      throw new Error(
+        mensagemFalhaRede(e) || 'Erro ao comunicar com o Consultor de IA. Tente novamente.',
+      )
+    }
 
     if (error) {
       throw new Error(error.message || 'Erro ao comunicar com o Consultor de IA')

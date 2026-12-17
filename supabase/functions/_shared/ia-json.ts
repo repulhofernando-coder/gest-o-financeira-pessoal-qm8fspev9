@@ -83,12 +83,19 @@ function candidatosBalanceados(texto: string): string[] {
         }
       }
     }
-    ecao_end: void 0
   }
   return encontrados
 }
 
 export { candidatosBalanceados }
+
+// Aliases usados pelas edge functions (analisar-extrato, consultor-ia):
+// nomes curtos para extrairTextoGemini / extrairJsonIa.
+export const extrairTextoIA = extrairTextoGemini
+
+export function parseJsonIA(textoBruto: string): ExtracaoJson {
+  return extrairJsonIa(textoBruto)
+}
 
 /**
  * Interpreta a saída bruta da IA como JSON de forma tolerante:
