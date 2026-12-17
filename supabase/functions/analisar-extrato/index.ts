@@ -247,12 +247,16 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       // reutilizado em todas as tentativas, sem novas cópias do payload.
       const textoJson = JSON.stringify(`${systemPrompt}\n\n${userPrompt}`)
       // generationConfig para leitura de PDF/inlineData sem resposta vazia:
-      // thinkingBudget 0 desliga o raciocínio interno (antes a resposta saía
-      // inteira em partes "thought"), teto de 8192 tokens de saída e JSON puro.
+      // thinkingLevel "MINIMAL" é o substituto documentado de thinkingBudget 0
+      // na família Gemini 3.x (thinkingBudget é deprecado e causa 400
+      // "Request contains an invalid argument" — sobretudo com entrada
+      // multimodal/PDF). MINIMAL usa o mínimo de raciocínio interno e é o
+      // default do gemini-3.5-flash-lite para extração de documentos; teto de
+      // 8192 tokens de saída e JSON puro.
       // "generationConfig" é a continuação do objeto raiz (sem "{" próprio): o
       // "}" final fecha o objeto raiz. Com um "{" extra o JSON ficava malformado.
       const geracao =
-        '"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingBudget":0},"maxOutputTokens":8192}}'
+        '"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingLevel":"MINIMAL"},"maxOutputTokens":8192}}'
       const corpoPdf =
         '{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"application/pdf","data":"' +
         pdf_base64 +
