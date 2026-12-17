@@ -243,7 +243,11 @@ export const limpezaService = {
         .neq('id', '00000000-0000-0000-0000-000000000000')
         .select('id'),
       db.from('orcamentos').delete().neq('id', '00000000-0000-0000-0000-000000000000').select('id'),
-      db.from('limites_credito').delete().select('id'),
+      db
+        .from('limites_credito')
+        .delete()
+        .neq('id', '00000000-0000-0000-0000-000000000000')
+        .select('id'),
     ])
 
     // Com RLS ativa, um DELETE sem correspondência não é erro — mas erros
