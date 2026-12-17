@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -30,8 +30,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { CATEGORIAS_LISTA, Conta, Transacao } from '@/types/models'
-import { transacoesService, contasService } from '@/services/api'
+import { CATEGORIAS_LISTA, Categoria, Conta, Transacao } from '@/types/models'
+import { transacoesService, contasService, categoriasService } from '@/services/api'
 
 const transacaoSchema = z.object({
   descricao: z.string().min(2, 'Informe a descrição do lançamento'),
@@ -65,6 +65,7 @@ export function ModalTransacao({
 }: ModalTransacaoProps) {
   const [contas, setContas] = useState<Conta[]>([])
   const [loadingContas, setLoadingContas] = useState(false)
+  const [categorias, setCategorias] = useState<Categoria[]>([])
 
   const form = useForm<TransacaoFormValues>({
     resolver: zodResolver(transacaoSchema),
@@ -99,6 +100,39 @@ export function ModalTransacao({
         .finally(() => setLoadingContas(false))
     }
   }, [open, transacaoParaEditar, form])
+
+  // Categorias do catálogo do usuário (tela /categorias): recarregadas a cada
+  // abertura do modal para pegar categorias criadas em outra tela sem F5.
+  // Sem catálogo, o dropdown cai na lista fixa CATEGORIAS_LISTA (fallback).
+  useEffect(() => {
+    if (open) {
+      categoriasService
+        .listar()
+        .then((lista) => {
+          setCategorias(lista)
+          // Nova transação: se o valor padrão fixo não existe no catálogo do
+          // usuário, assume a primeira categoria cadastrada.
+          if (!transacaoParaEditar && lista.length > 0) {
+            const atual = form.getValues('categoria')
+            const existe = lista.some((c) => c.nome.toLowerCase() === (atual || '').toLowerCase())
+            if (!existe) form.setValue('categoria', lista[0].nome)
+          }
+        })
+        .catch((err) => console.error('Erro ao carregar categorias:', err))
+    }
+  }, [open, transacaoParaEditar, form])
+
+  // Opções do dropdown: catálogo do usuário (ou lista fixa como fallback) e,
+  // ao editar, a categoria atual da transação mesmo que não esteja no
+  // catálogo (texto legado anterior à tela /categorias).
+  const opcoesCategoria = useMemo(() => {
+    const nomes = categorias.length > 0 ? categorias.map((c) => c.nome) : CATEGORIAS_LISTA
+    const atual = transacaoParaEditar?.categoria
+    if (atual && !nomes.some((n) => n.toLowerCase() === atual.toLowerCase())) {
+      return [atual, ...nomes]
+    }
+    return nomes
+  }, [categorias, transacaoParaEditar])
 
   useEffect(() => {
     if (transacaoParaEditar) {
@@ -273,7 +307,7 @@ export function ModalTransacao({
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        {CATEGORIAS_LISTA.map((cat) => (
+                        {opcoesCategoria.map((cat) => (
                           <SelectItem key={cat} value={cat}>
                             {cat}
                           </SelectItem>

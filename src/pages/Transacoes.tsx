@@ -90,6 +90,19 @@ export default function Transacoes() {
       .catch((err) => console.error('Erro ao carregar categorias:', err))
   }, [])
 
+  // Recarrega o catálogo quando o modal de transação abre: categorias criadas
+  // na tela /categorias aparecem aqui (filtro e troca em lote) sem depender de
+  // F5. O ModalTransacao também busca por conta própria ao abrir (é usado no
+  // Layout também).
+  useEffect(() => {
+    if (modalManualOpen) {
+      categoriasService
+        .listar()
+        .then((lista) => setCategorias(lista))
+        .catch((err) => console.error('Erro ao recarregar categorias:', err))
+    }
+  }, [modalManualOpen])
+
   const carregarDados = async () => {
     try {
       setLoading(true)
