@@ -139,8 +139,21 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
           )
           if (contaMatch) {
             setContaDestinoId(contaMatch.id)
-          } else if (contasData.length > 0) {
-            setContaDestinoId(contasData[0].id)
+          } else {
+            // Correção raiz (contas duplicadas / saldo gravado na conta errada):
+            // REUSAR a conta existente do par (instituição, tipo) e, só quando
+            // não existir, criar a conta certa. Nunca cair na primeira conta da
+            // lista — podia ser de outro banco, e era assim que lançamentos e
+            // saldo_real do extrato iam parar em uma conta sem transações.
+            const nomeConta =
+              tipoDocumento === 'cartao_credito' ? `${banco} Cartão` : `${banco} Conta`
+            contasService
+              .buscarOuCriar({ nome: nomeConta, instituicao: banco, tipo: tipoDocumento })
+              .then((conta) => {
+                setContas((prev) => (prev.some((c) => c.id === conta.id) ? prev : [...prev, conta]))
+                setContaDestinoId(conta.id)
+              })
+              .catch(console.error)
           }
         })
         .catch(console.error)
@@ -331,6 +344,25 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
     setAplicarAplicacoes((prev) => ({ ...prev, [index]: checked }))
   }
 
+  // Re-resolve a conta destino quando o usuário troca banco/tipo: reusa a conta
+  // existente do par (instituição, tipo) e só cria quando não existe — nunca
+  // aponta lançamentos/saldo para a conta de outro banco.
+  const trocarContaDestino = (novoBanco: string, novoTipo: string) => {
+    const contaMatch = contas.find((c) => c.instituicao === novoBanco && c.tipo === novoTipo)
+    if (contaMatch) {
+      setContaDestinoId(contaMatch.id)
+      return
+    }
+    const nomeConta = novoTipo === 'cartao_credito' ? `${novoBanco} Cartão` : `${novoBanco} Conta`
+    contasService
+      .buscarOuCriar({ nome: nomeConta, instituicao: novoBanco, tipo: novoTipo })
+      .then((conta) => {
+        setContas((prev) => (prev.some((c) => c.id === conta.id) ? prev : [...prev, conta]))
+        setContaDestinoId(conta.id)
+      })
+      .catch((e) => console.error('Erro ao reusar/criar conta destino:', e))
+  }
+
   const handleToggleItem = (idTemp: string) => {
     setItensPreview((prev) =>
       prev.map((item) =>
@@ -494,7 +526,13 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="banco-select">Instituição Financeira</Label>
-                <Select value={banco} onValueChange={(val: any) => setBanco(val)}>
+                <Select
+                  value={banco}
+                  onValueChange={(val: any) => {
+                    setBanco(val)
+                    trocarContaDestino(val, tipoDocumento)
+                  }}
+                >
                   <SelectTrigger id="banco-select">
                     <SelectValue />
                   </SelectTrigger>
@@ -507,7 +545,13 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
 
               <div className="space-y-1.5">
                 <Label htmlFor="tipo-doc">Tipo de Documento</Label>
-                <Select value={tipoDocumento} onValueChange={(val: any) => setTipoDocumento(val)}>
+                <Select
+                  value={tipoDocumento}
+                  onValueChange={(val: any) => {
+                    setTipoDocumento(val)
+                    trocarContaDestino(banco, val)
+                  }}
+                >
                   <SelectTrigger id="tipo-doc">
                     <SelectValue />
                   </SelectTrigger>

@@ -48,6 +48,43 @@ export const contasService = {
     if (error) throw error
   },
 
+  // REUSO (correção raiz das contas duplicadas): ao importar um extrato,
+  // procura a conta existente do usuário pelo par (nome, instituicao) e só
+  // cria uma nova quando não existe. Com RLS, o SELECT já filtra pelo dono.
+  async buscarOuCriar(params: { nome: string; instituicao: string; tipo: string }): Promise<Conta> {
+    const nomeLimpo = params.nome.trim()
+    const instLimpo = params.instituicao.trim()
+    if (!nomeLimpo || !instLimpo) throw new Error('Nome e instituição da conta são obrigatórios')
+
+    const { data: existente, error: errBusca } = await db
+      .from('contas')
+      .select('*')
+      .eq('nome', nomeLimpo)
+      .eq('instituicao', instLimpo)
+      .maybeSingle()
+
+    if (errBusca) throw errBusca
+    if (existente) return existente as Conta
+
+    try {
+      return await this.criar({ nome: nomeLimpo, instituicao: instLimpo, tipo: params.tipo })
+    } catch (e: any) {
+      // Corrida benigna: outro caminho criou a conta entre o SELECT e o INSERT
+      // (o índice único uq_contas_user_nome derruba o segundo INSERT). Busca de novo.
+      if (e?.code === '23505') {
+        const { data: recemCriada, error: err2 } = await db
+          .from('contas')
+          .select('*')
+          .eq('nome', nomeLimpo)
+          .eq('instituicao', instLimpo)
+          .maybeSingle()
+        if (err2) throw err2
+        if (recemCriada) return recemCriada as Conta
+      }
+      throw e
+    }
+  },
+
   async atualizarSaldoReal(id: string, saldoReal: number | null): Promise<Conta> {
     const { data, error } = await db
       .from('contas')
