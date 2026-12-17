@@ -225,6 +225,29 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
 
       const lancamentosIA: any[] = res.lancamentos || []
 
+      // Defesa contra "leitura vazia": a IA só pode concluir com sucesso se houver
+      // conteúdo identificado (lançamentos OU saldos/limites). Resposta vazia ou
+      // ilegível mostra banner vermelho em vez de pré-visualização vazia.
+      const posicaoIA = res.posicao_consolidada || null
+      const limitesIA = Array.isArray(res.limites) ? res.limites : []
+      const leuConteudo =
+        lancamentosIA.length > 0 ||
+        (posicaoIA &&
+          posicaoIA.saldo_conta_corrente !== null &&
+          posicaoIA.saldo_conta_corrente !== undefined) ||
+        (posicaoIA?.aplicacoes?.length ?? 0) > 0 ||
+        limitesIA.length > 0
+
+      if (!leuConteudo) {
+        throw new Error(
+          pdfBase64
+            ? 'Não foi possível ler o conteúdo do PDF: nenhuma transação, saldo ou limite foi identificado. ' +
+                'Verifique se o arquivo é um extrato válido e legível, ou envie os dados em CSV ou Excel.'
+            : 'Não foi possível ler o conteúdo do arquivo: nenhuma transação, saldo ou limite foi identificado. ' +
+                'Verifique se a planilha/CSV contém o extrato (lançamentos com data, descrição e valor).',
+        )
+      }
+
       // Processa com regras de limpeza, aprendizado de categorização e duplicidade
       const itensProntos: ItemPrevisao[] = []
 
@@ -274,19 +297,17 @@ export function ModalImportarExtrato({ open, onOpenChange, onSucesso }: ModalImp
       setItensPreview(itensProntos)
 
       // Saldo consolidado e limites vêm em seções separadas — NUNCA viram lançamentos
-      const posicao = res.posicao_consolidada || null
-      const limitesDetectados = Array.isArray(res.limites) ? res.limites : []
-      setSaldosLimites({ posicao_consolidada: posicao, limites: limitesDetectados })
+      setSaldosLimites({ posicao_consolidada: posicaoIA, limites: limitesIA })
 
       // Sugestão de atualização de Valor Atual em Investimentos (confirmação explícita por item)
       const aplicarInicial: Record<number, boolean> = {}
-      posicao?.aplicacoes?.forEach((_, i) => {
+      posicaoIA?.aplicacoes?.forEach((_, i) => {
         aplicarInicial[i] = true
       })
       setAplicarAplicacoes(aplicarInicial)
 
       setEtapa('preview')
-      const nExtras = (posicao ? 1 : 0) + limitesDetectados.length
+      const nExtras = (posicaoIA ? 1 : 0) + limitesIA.length
       toast.success(
         `${itensProntos.length} lançamentos encontrados pela IA!` +
           (nExtras > 0 ? ` (${nExtras} dados de posição/limite detectados separadamente)` : ''),

@@ -475,6 +475,15 @@ export const aiService = {
     if (data?.erro || data?.error) {
       throw new Error(data.erro || data.error)
     }
+    // BOOT_ERROR: a edge function falhou ao CARREGAR no runtime (módulo quebrado)
+    // e o gateway responde HTTP 200 com { code: 'BOOT_ERROR', message } — sem
+    // `erro`/`error`. Sem este check, o modal concluía "com sucesso" uma análise
+    // vazia (0 lançamentos) em vez de avisar que o conteúdo não foi lido.
+    if ((data as any)?.code === 'BOOT_ERROR') {
+      throw new Error(
+        'O servidor de análise não está disponível neste momento. Aguarde alguns instantes e tente novamente.',
+      )
+    }
     return data
   },
 

@@ -197,7 +197,10 @@ ${JSON.stringify(resumo, null, 2)}`
             generationConfig: {
               responseMimeType: 'application/json',
               temperature: 0.2,
-              thinkingConfig: { thinkingBudget: 0 },
+              // thinkingBudget é deprecado na família Gemini 3.x e causa 400
+              // "Request contains an invalid argument" — o substituto documentado
+              // é thinkingLevel (igual ao analisar-extrato).
+              thinkingConfig: { thinkingLevel: 'MINIMAL' },
               maxOutputTokens: 8192,
             },
           }),
