@@ -203,6 +203,16 @@ export const transacoesService = {
     const { error } = await db.from('transacoes').delete().eq('id', id)
     if (error) throw error
   },
+
+  // Exclusão em lote: apaga todas as transações cujos ids foram passados.
+  // O isolamento por usuário continua garantido pela policy RLS
+  // transacoes_delete_own (user_id = auth.uid()), que filtra o DELETE.
+  async excluirEmLote(ids: string[]): Promise<number> {
+    if (!ids.length) return 0
+    const { data, error } = await db.from('transacoes').delete().in('id', ids).select('id')
+    if (error) throw error
+    return data?.length || 0
+  },
 }
 
 export const regrasService = {

@@ -1,25 +1,10 @@
-import { useState, useEffect, useMemo } from 'react'
-import {
-  Plus,
-  Upload,
-  Filter,
-  Search,
-  Trash2,
-  Edit2,
-  ArrowUpRight,
-  ArrowDownRight,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import { Plus, Upload, Search, Trash2, X, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -41,19 +26,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 import { useFiltro } from '@/hooks/use-filtro'
 import { transacoesService, contasService } from '@/services/api'
-import {
-  Transacao,
-  Conta,
-  CATEGORIAS_LISTA,
-  CATEGORIAS_CORES,
-  CategoriaTransacao,
-} from '@/types/models'
-import { formatMoeda, formatDataBR, MESES_PT_BR } from '@/lib/format'
+import { Transacao, Conta, CATEGORIAS_LISTA } from '@/types/models'
+import { formatMoeda } from '@/lib/format'
 import { ModalTransacao } from '@/components/ModalTransacao'
 import { ModalImportarExtrato } from '@/components/ModalImportarExtrato'
+import { TabelaTransacoes } from '@/components/transacoes/TabelaTransacoes'
 
 export default function Transacoes() {
-  const { mes, ano, contaId, setMes, setAno, setContaId } = useFiltro()
+  const { mes, ano, contaId, setContaId } = useFiltro()
 
   const [transacoes, setTransacoes] = useState<Transacao[]>([])
   const [contas, setContas] = useState<Conta[]>([])
@@ -65,11 +45,16 @@ export default function Transacoes() {
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [buscaTexto, setBuscaTexto] = useState<string>('')
 
-  // Modais e Exclusão
+  // Modais e exclusão
   const [modalManualOpen, setModalManualOpen] = useState(false)
   const [modalImportarOpen, setModalImportarOpen] = useState(false)
   const [transacaoEditando, setTransacaoEditando] = useState<Transacao | null>(null)
   const [transacaoExcluir, setTransacaoExcluir] = useState<Transacao | null>(null)
+
+  // Exclusão em massa
+  const [idsSelecionados, setIdsSelecionados] = useState<Set<string>>(new Set())
+  const [confirmacaoMassaOpen, setConfirmacaoMassaOpen] = useState(false)
+  const [excluindoMassa, setExcluindoMassa] = useState(false)
 
   // Paginação: 12 itens por página
   const [paginaAtual, setPaginaAtual] = useState(1)
@@ -96,6 +81,9 @@ export default function Transacoes() {
       setTransacoes(transData)
       setContas(contasData)
       setPaginaAtual(1)
+      // A recarga troca o conjunto visível de lançamentos: a seleção é
+      // limpa para não sobrar id "fantasma" marcado numa lista que mudou.
+      setIdsSelecionados(new Set())
     } catch (err: any) {
       console.error(err)
       toast.error('Erro ao carregar transações')
@@ -125,12 +113,22 @@ export default function Transacoes() {
     return transacoesFiltradas.slice(inicio, inicio + ITENS_POR_PAGINA)
   }, [transacoesFiltradas, paginaAtual])
 
+  const selecionadas = useMemo(
+    () => transacoesFiltradas.filter((t) => idsSelecionados.has(t.id)),
+    [transacoesFiltradas, idsSelecionados],
+  )
+  const valorTotalSelecionado = useMemo(
+    () => selecionadas.reduce((acc, t) => acc + Number(t.valor), 0),
+    [selecionadas],
+  )
+
   const handleLimparFiltros = () => {
     setTipoFiltro('todos')
     setCategoriaFiltro('todas')
     setStatusFiltro('todos')
     setContaId('todas')
     setBuscaTexto('')
+    setIdsSelecionados(new Set())
   }
 
   const handleConfirmarExclusao = async () => {
@@ -143,6 +141,53 @@ export default function Transacoes() {
     } catch (err: any) {
       console.error(err)
       toast.error('Erro ao excluir transação')
+    }
+  }
+
+  const toggleSelecao = useCallback((id: string) => {
+    setIdsSelecionados((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+
+  const todasVisiveisSelecionadas =
+    itensPaginados.length > 0 && itensPaginados.every((t) => idsSelecionados.has(t.id))
+  const algumaVisivelSelecionada = itensPaginados.some((t) => idsSelecionados.has(t.id))
+
+  const handleToggleTodas = () => {
+    setIdsSelecionados((prev) => {
+      const next = new Set(prev)
+      if (todasVisiveisSelecionadas) {
+        itensPaginados.forEach((t) => next.delete(t.id))
+      } else {
+        itensPaginados.forEach((t) => next.add(t.id))
+      }
+      return next
+    })
+  }
+
+  const handleConfirmarExclusaoMassa = async () => {
+    const ids = Array.from(idsSelecionados)
+    if (!ids.length) return
+    setExcluindoMassa(true)
+    try {
+      const apagadas = await transacoesService.excluirEmLote(ids)
+      toast.success(
+        apagadas === 1
+          ? '1 transação excluída com sucesso!'
+          : `${apagadas} transações excluídas com sucesso!`,
+      )
+      setIdsSelecionados(new Set())
+      setConfirmacaoMassaOpen(false)
+      carregarDados()
+    } catch (err: any) {
+      console.error(err)
+      toast.error('Erro ao excluir as transações selecionadas')
+    } finally {
+      setExcluindoMassa(false)
     }
   }
 
@@ -257,6 +302,48 @@ export default function Transacoes() {
         </div>
       </Card>
 
+      {/* Barra de ações em massa — visível só com linhas marcadas */}
+      {idsSelecionados.size > 0 && (
+        <div
+          role="region"
+          aria-label="Ações para as transações selecionadas"
+          className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-sm font-bold text-foreground">
+              {idsSelecionados.size === 1
+                ? '1 transação selecionada'
+                : `${idsSelecionados.size} transações selecionadas`}
+            </span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              Valor total: <strong>{formatMoeda(valorTotalSelecionado)}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIdsSelecionados(new Set())}
+              disabled={excluindoMassa}
+              className="rounded-xl gap-1.5"
+            >
+              <X className="size-3.5" />
+              Limpar seleção
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => setConfirmacaoMassaOpen(true)}
+              disabled={excluindoMassa}
+              className="rounded-xl gap-1.5"
+            >
+              <Trash2 className="size-3.5" />
+              Excluir selecionadas
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Visualização de Tabela no Desktop e Cartões no Mobile */}
       <Card className="rounded-2xl border shadow-sm bg-card overflow-hidden">
         {loading ? (
@@ -287,237 +374,25 @@ export default function Transacoes() {
             </Button>
           </div>
         ) : (
-          <div>
-            {/* Tabela Desktop */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-muted/40 border-b text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  <tr>
-                    <th className="py-3 px-4">Data</th>
-                    <th className="py-3 px-4">Descrição</th>
-                    <th className="py-3 px-4">Conta / Origem</th>
-                    <th className="py-3 px-4">Categoria</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Valor</th>
-                    <th className="py-3 px-4 text-center w-24">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {itensPaginados.map((t) => {
-                    const isReceita = t.tipo === 'receita'
-                    const corCat = CATEGORIAS_CORES[t.categoria as CategoriaTransacao] || '#64748B'
-
-                    return (
-                      <tr key={t.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="py-3.5 px-4 text-xs font-medium text-muted-foreground whitespace-nowrap">
-                          {formatDataBR(t.data)}
-                        </td>
-
-                        <td className="py-3.5 px-4 font-semibold text-foreground">
-                          <div className="flex items-center gap-2">
-                            <span>{t.descricao}</span>
-                            {t.parcela_total && t.parcela_total > 1 && (
-                              <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                                {t.parcela_atual || 1}/{t.parcela_total}
-                              </Badge>
-                            )}
-                            {t.origem === 'importacao' && (
-                              <span
-                                title="Importado via extrato"
-                                className="text-[10px] bg-sky-500/10 text-sky-600 dark:text-sky-400 font-medium px-1.5 py-0.5 rounded"
-                              >
-                                Extrato
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-xs">
-                          <Badge variant="secondary" className="font-medium">
-                            {t.contas?.nome || 'Conta Principal'}
-                          </Badge>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-xs">
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: `${corCat}15`,
-                              color: corCat,
-                            }}
-                          >
-                            <span
-                              className="size-1.5 rounded-full"
-                              style={{ backgroundColor: corCat }}
-                            />
-                            {t.categoria}
-                          </span>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-xs">
-                          {t.status === 'pago' ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                              <CheckCircle2 className="size-3.5" /> Pago
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-amber-500 font-medium">
-                              <Clock className="size-3.5" /> Pendente
-                            </span>
-                          )}
-                        </td>
-
-                        <td
-                          className={`py-3.5 px-4 text-right font-bold tabular-nums text-sm ${
-                            isReceita ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
-                          }`}
-                        >
-                          {isReceita ? '+' : '-'} {formatMoeda(t.valor)}
-                        </td>
-
-                        <td className="py-3.5 px-4 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-8 text-muted-foreground hover:text-foreground"
-                              onClick={() => {
-                                setTransacaoEditando(t)
-                                setModalManualOpen(true)
-                              }}
-                              aria-label={`Editar ${t.descricao}`}
-                            >
-                              <Edit2 className="size-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-8 text-muted-foreground hover:text-destructive"
-                              onClick={() => setTransacaoExcluir(t)}
-                              aria-label={`Excluir ${t.descricao}`}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Visualização Mobile em Cartões Empilhados */}
-            <div className="md:hidden divide-y divide-border/60">
-              {itensPaginados.map((t) => {
-                const isReceita = t.tipo === 'receita'
-                const corCat = CATEGORIAS_CORES[t.categoria as CategoriaTransacao] || '#64748B'
-
-                return (
-                  <div key={t.id} className="p-4 space-y-2.5 hover:bg-muted/20">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-sm text-foreground">{t.descricao}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {formatDataBR(t.data)} • {t.contas?.nome || 'Conta'}
-                        </p>
-                      </div>
-                      <span
-                        className={`font-extrabold text-sm tabular-nums ${
-                          isReceita ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
-                        }`}
-                      >
-                        {isReceita ? '+' : '-'} {formatMoeda(t.valor)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs pt-1">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
-                          style={{
-                            backgroundColor: `${corCat}15`,
-                            color: corCat,
-                          }}
-                        >
-                          {t.categoria}
-                        </span>
-                        {t.status === 'pago' ? (
-                          <span className="text-[11px] text-emerald-600 font-medium">Pago</span>
-                        ) : (
-                          <span className="text-[11px] text-amber-500 font-medium">Pendente</span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7"
-                          onClick={() => {
-                            setTransacaoEditando(t)
-                            setModalManualOpen(true)
-                          }}
-                          aria-label={`Editar ${t.descricao}`}
-                        >
-                          <Edit2 className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 text-destructive"
-                          onClick={() => setTransacaoExcluir(t)}
-                          aria-label={`Excluir ${t.descricao}`}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* Paginação */}
-            <div className="p-4 border-t flex items-center justify-between text-xs text-muted-foreground">
-              <span>
-                Mostrando{' '}
-                <strong>
-                  {Math.min((paginaAtual - 1) * ITENS_POR_PAGINA + 1, transacoesFiltradas.length)}
-                </strong>{' '}
-                a{' '}
-                <strong>
-                  {Math.min(paginaAtual * ITENS_POR_PAGINA, transacoesFiltradas.length)}
-                </strong>{' '}
-                de <strong>{transacoesFiltradas.length}</strong> transações
-              </span>
-
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-8 rounded-lg"
-                  disabled={paginaAtual <= 1}
-                  onClick={() => setPaginaAtual((p) => Math.max(1, p - 1))}
-                  aria-label="Página anterior"
-                >
-                  <ChevronLeft className="size-4" />
-                </Button>
-                <span className="px-2 font-medium">
-                  {paginaAtual} / {totalPaginas}
-                </span>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-8 rounded-lg"
-                  disabled={paginaAtual >= totalPaginas}
-                  onClick={() => setPaginaAtual((p) => Math.min(totalPaginas, p + 1))}
-                  aria-label="Próxima página"
-                >
-                  <ChevronRight className="size-4" />
-                </Button>
-              </div>
-            </div>
-          </div>
+          <TabelaTransacoes
+            itensPaginados={itensPaginados}
+            idsSelecionados={idsSelecionados}
+            onToggleSelecao={toggleSelecao}
+            onToggleTodas={handleToggleTodas}
+            todasVisiveisSelecionadas={todasVisiveisSelecionadas}
+            algumaVisivelSelecionada={algumaVisivelSelecionada}
+            onEditar={(t) => {
+              setTransacaoEditando(t)
+              setModalManualOpen(true)
+            }}
+            onExcluir={setTransacaoExcluir}
+            paginaAtual={paginaAtual}
+            totalPaginas={totalPaginas}
+            totalFiltradas={transacoesFiltradas.length}
+            itensPorPagina={ITENS_POR_PAGINA}
+            onPaginaAnterior={() => setPaginaAtual((p) => Math.max(1, p - 1))}
+            onProximaPagina={() => setPaginaAtual((p) => Math.min(totalPaginas, p + 1))}
+          />
         )}
       </Card>
 
@@ -536,7 +411,7 @@ export default function Transacoes() {
         onSucesso={carregarDados}
       />
 
-      {/* Diálogo de Confirmação de Exclusão */}
+      {/* Diálogo de Confirmação de Exclusão Individual */}
       <AlertDialog
         open={Boolean(transacaoExcluir)}
         onOpenChange={(open) => !open && setTransacaoExcluir(null)}
@@ -557,6 +432,39 @@ export default function Transacoes() {
               className="bg-destructive hover:bg-destructive/90 text-white"
             >
               Sim, Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Diálogo de Confirmação de Exclusão em Massa */}
+      <AlertDialog open={confirmacaoMassaOpen} onOpenChange={setConfirmacaoMassaOpen}>
+        <AlertDialogContent className="rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir Transações Selecionadas</AlertDialogTitle>
+            <AlertDialogDescription>
+              Deseja realmente remover{' '}
+              <strong>
+                {idsSelecionados.size} {idsSelecionados.size === 1 ? 'transação' : 'transações'}
+              </strong>{' '}
+              no valor total de <strong>{formatMoeda(valorTotalSelecionado)}</strong>? Esta ação não
+              pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={excluindoMassa}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                // preventDefault: o AlertDialogAction fecharia o diálogo antes
+                // da exclusão terminar; o fechamento passa a ser manual após o
+                // sucesso.
+                e.preventDefault()
+                handleConfirmarExclusaoMassa()
+              }}
+              disabled={excluindoMassa}
+              className="bg-destructive hover:bg-destructive/90 text-white"
+            >
+              {excluindoMassa ? 'Excluindo…' : 'Sim, Excluir Todas'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
