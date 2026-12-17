@@ -2,7 +2,6 @@ import { useEffect, useState, useMemo } from 'react'
 import {
   Wallet,
   TrendingUp,
-  TrendingDown,
   PieChart as PieIcon,
   ArrowUpRight,
   ArrowDownRight,
@@ -17,7 +16,6 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  Legend,
   PieChart,
   Pie,
   Cell,
@@ -29,63 +27,69 @@ import { useFiltro } from '@/hooks/use-filtro'
 import { transacoesService, investimentosService } from '@/services/api'
 import { Transacao, Investimento, CATEGORIAS_CORES, CategoriaTransacao } from '@/types/models'
 import { formatMoeda, MESES_PT_BR } from '@/lib/format'
+import { calcularJanela, agregarTransacoes, nomeMesAbrev } from '@/lib/periodo'
 import { Link } from 'react-router-dom'
 import { CartaoSaldoLimites } from '@/components/CartaoSaldoLimites'
 
+interface PontoHistorico {
+  mesNome: string
+  receitas: number
+  despesas: number
+}
+
 export default function Index() {
-  const { mes, ano, contaId } = useFiltro()
+  const { mes, ano, contaId, periodo } = useFiltro()
   const [loading, setLoading] = useState(true)
-  const [transacoesMes, setTransacoesMes] = useState<Transacao[]>([])
-  const [historico6Meses, setHistorico6Meses] = useState<
-    Array<{ mesNome: string; receitas: number; despesas: number }>
-  >([])
+  const [transacoesPeriodo, setTransacoesPeriodo] = useState<Transacao[]>([])
+  const [historico, setHistorico] = useState<PontoHistorico[]>([])
   const [investimentos, setInvestimentos] = useState<Investimento[]>([])
 
   useEffect(() => {
     document.title = 'Dashboard | FinPessoal'
   }, [])
 
+  // Janela do período selecionado (mensal usa mes/ano; demais usam hoje)
+  const janela = useMemo(() => calcularJanela(periodo, ano), [periodo, ano])
+
   const carregarDados = async () => {
     try {
       setLoading(true)
 
-      // 1. Transações do mês selecionado
-      const transacoes = await transacoesService.listar({
-        mes,
-        ano,
+      const filtrosPeriodo = {
+        dataInicio: janela.dataInicio,
+        dataFim: janela.dataFim,
         contaId,
-      })
-      setTransacoesMes(transacoes)
+      }
+
+      // 1. Transações do período selecionado (uma única consulta)
+      const transacoes = await transacoesService.listar(filtrosPeriodo)
+      setTransacoesPeriodo(transacoes)
 
       // 2. Total de investimentos do usuário
       const invs = await investimentosService.listar()
       setInvestimentos(invs)
 
-      // 3. Histórico dos últimos 6 meses
-      const mesesHist: Array<{ mesNome: string; receitas: number; despesas: number }> = []
-      for (let i = 5; i >= 0; i--) {
-        const d = new Date(ano, mes - 1 - i, 1)
-        const m = d.getMonth() + 1
+      // 3. Série mensal para o gráfico: cobre a janela atual (mín. últimos 6 meses)
+      const mesesSerie = Math.max(6, janela.meses || 6)
+      const hojeRef = new Date()
+      const mapaMeses = new Map<string, PontoHistorico>()
+      const ordem: string[] = []
+      for (let i = mesesSerie - 1; i >= 0; i--) {
+        const d = new Date(hojeRef.getFullYear(), hojeRef.getMonth() - i, 1)
         const a = d.getFullYear()
-        const mObj = MESES_PT_BR.find((item) => item.valor === m)
-        const nomeMes = mObj ? `${mObj.abrev}/${String(a).slice(2)}` : `${m}/${a}`
-
-        const dadosMes = await transacoesService.listar({
-          mes: m,
-          ano: a,
-          contaId,
-        })
-
-        const rec = dadosMes
-          .filter((t) => t.tipo === 'receita')
-          .reduce((sum, t) => sum + Number(t.valor), 0)
-        const desp = dadosMes
-          .filter((t) => t.tipo === 'despesa')
-          .reduce((sum, t) => sum + Number(t.valor), 0)
-
-        mesesHist.push({ mesNome: nomeMes, receitas: rec, despesas: desp })
+        const m = d.getMonth() + 1
+        const chave = `${a}-${String(m).padStart(2, '0')}`
+        mapaMeses.set(chave, { mesNome: nomeMesAbrev(a, m), receitas: 0, despesas: 0 })
+        ordem.push(chave)
       }
-      setHistorico6Meses(mesesHist)
+      for (const t of transacoes) {
+        const chave = t.data.slice(0, 7)
+        const ponto = mapaMeses.get(chave)
+        if (!ponto) continue // fora da janela da série
+        if (t.tipo === 'receita') ponto.receitas += Number(t.valor)
+        else ponto.despesas += Number(t.valor)
+      }
+      setHistorico(ordem.map((chave) => mapaMeses.get(chave)!))
     } catch (err) {
       console.error('Erro ao carregar dados do dashboard:', err)
     } finally {
@@ -98,22 +102,13 @@ export default function Index() {
     const handleAtualizar = () => carregarDados()
     window.addEventListener('transacao-atualizada', handleAtualizar)
     return () => window.removeEventListener('transacao-atualizada', handleAtualizar)
-  }, [mes, ano, contaId])
+  }, [mes, ano, contaId, periodo])
 
-  // Cálculos dos Cards
-  const receitasMes = useMemo(() => {
-    return transacoesMes
-      .filter((t) => t.tipo === 'receita')
-      .reduce((acc, t) => acc + Number(t.valor), 0)
-  }, [transacoesMes])
-
-  const despesasMes = useMemo(() => {
-    return transacoesMes
-      .filter((t) => t.tipo === 'despesa')
-      .reduce((acc, t) => acc + Number(t.valor), 0)
-  }, [transacoesMes])
-
-  const saldoMes = receitasMes - despesasMes
+  // Cálculos dos Cards (acumulado no período + média mensal)
+  const agregado = useMemo(
+    () => agregarTransacoes(transacoesPeriodo, janela.meses || 1),
+    [transacoesPeriodo, janela],
+  )
 
   const totalInvestido = useMemo(() => {
     return investimentos.reduce((acc, inv) => acc + Number(inv.valor_atual), 0)
@@ -122,7 +117,7 @@ export default function Index() {
   // Dados para o Gráfico de Rosca de Categorias
   const dadosCategorias = useMemo(() => {
     const mapa: Record<string, number> = {}
-    transacoesMes
+    transacoesPeriodo
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
         mapa[t.categoria] = (mapa[t.categoria] || 0) + Number(t.valor)
@@ -138,17 +133,20 @@ export default function Index() {
 
     items.sort((a, b) => b.value - a.value)
     return items
-  }, [transacoesMes])
+  }, [transacoesPeriodo])
+
+  const rotuloPeriodo = janela.rotuloCurto
+  const mostrarMedias = agregado.acumulado
 
   return (
     <div className="space-y-6 motion-safe:animate-fade-in">
       {/* 4 Cards Principais */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        {/* Card 1: Saldo Total */}
+        {/* Card 1: Saldo do Período */}
         <Card className="rounded-2xl shadow-sm border bg-card relative overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Saldo do Mês
+              Saldo ({rotuloPeriodo})
             </CardTitle>
             <div className="size-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
               <Wallet className="size-5" aria-hidden="true" />
@@ -161,24 +159,26 @@ export default function Index() {
               <div className="flex flex-col">
                 <span
                   className={`text-2xl font-extrabold tabular-nums tracking-tight ${
-                    saldoMes >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
+                    agregado.saldo >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
                   }`}
                 >
-                  {formatMoeda(saldoMes)}
+                  {formatMoeda(agregado.saldo)}
                 </span>
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  Receitas subtraídas das despesas
+                  {mostrarMedias
+                    ? `Média mensal: ${formatMoeda(agregado.saldoMedia)}`
+                    : 'Receitas subtraídas das despesas'}
                 </p>
               </div>
             )}
           </CardContent>
         </Card>
 
-        {/* Card 2: Receitas do Mês */}
+        {/* Card 2: Receitas do Período */}
         <Card className="rounded-2xl shadow-sm border bg-card relative overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Receitas do Mês
+              Receitas ({rotuloPeriodo})
             </CardTitle>
             <div className="size-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
               <ArrowUpRight className="size-5" aria-hidden="true" />
@@ -190,21 +190,26 @@ export default function Index() {
             ) : (
               <div className="flex flex-col">
                 <span className="text-2xl font-extrabold tabular-nums tracking-tight text-emerald-600 dark:text-emerald-400">
-                  {formatMoeda(receitasMes)}
+                  {formatMoeda(agregado.receitas)}
                 </span>
                 <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1">
-                  <span className="text-emerald-600 font-semibold">Entradas</span> no período
+                  <span className="text-emerald-600 font-semibold">
+                    {mostrarMedias ? 'Acumulado' : 'Entradas'}
+                  </span>
+                  {mostrarMedias
+                    ? ` — média mensal ${formatMoeda(agregado.receitasMedia)}`
+                    : ' no período'}
                 </p>
               </div>
             )}
           </CardContent>
         </Card>
 
-        {/* Card 3: Despesas do Mês */}
+        {/* Card 3: Despesas do Período */}
         <Card className="rounded-2xl shadow-sm border bg-card relative overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Despesas do Mês
+              Despesas ({rotuloPeriodo})
             </CardTitle>
             <div className="size-9 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center">
               <ArrowDownRight className="size-5" aria-hidden="true" />
@@ -216,10 +221,15 @@ export default function Index() {
             ) : (
               <div className="flex flex-col">
                 <span className="text-2xl font-extrabold tabular-nums tracking-tight text-rose-500">
-                  {formatMoeda(despesasMes)}
+                  {formatMoeda(agregado.despesas)}
                 </span>
                 <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1">
-                  <span className="text-rose-500 font-semibold">Saídas</span> registradas
+                  <span className="text-rose-500 font-semibold">
+                    {mostrarMedias ? 'Acumulado' : 'Saídas'}
+                  </span>
+                  {mostrarMedias
+                    ? ` — média mensal ${formatMoeda(agregado.despesasMedia)}`
+                    : ' registradas'}
                 </p>
               </div>
             )}
@@ -258,16 +268,16 @@ export default function Index() {
 
       {/* Gráficos em Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Gráfico 1: Receitas x Despesas dos últimos 6 meses (7 colunas) */}
+        {/* Gráfico 1: Receitas x Despesas por mês da janela (7 colunas) */}
         <Card className="rounded-2xl shadow-sm border bg-card lg:col-span-7">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
               <div>
                 <CardTitle className="text-base font-bold">
-                  Receitas x Despesas (Últimos 6 meses)
+                  Receitas x Despesas ({rotuloPeriodo})
                 </CardTitle>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Comparativo mensal de entradas e saídas
+                  Comparativo mensal de entradas e saídas no período selecionado
                 </p>
               </div>
               <div className="flex items-center gap-3 text-xs font-medium">
@@ -283,12 +293,10 @@ export default function Index() {
           <CardContent className="pt-4">
             {loading ? (
               <Skeleton className="h-72 w-full rounded-xl" />
-            ) : historico6Meses.every((h) => h.receitas === 0 && h.despesas === 0) ? (
+            ) : historico.every((h) => h.receitas === 0 && h.despesas === 0) ? (
               <div className="h-72 flex flex-col items-center justify-center text-center p-6 text-muted-foreground border border-dashed rounded-xl">
                 <Calendar className="size-10 text-muted-foreground/50 mb-2" />
-                <p className="font-semibold text-sm text-foreground">
-                  Sem dados nos últimos 6 meses
-                </p>
+                <p className="font-semibold text-sm text-foreground">Sem dados no período</p>
                 <p className="text-xs mt-1 max-w-sm">
                   Importe um extrato bancário ou adicione lançamentos para visualizar a evolução do
                   seu fluxo.
@@ -300,10 +308,7 @@ export default function Index() {
             ) : (
               <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={historico6Meses}
-                    margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
-                  >
+                  <BarChart data={historico} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                     <XAxis
                       dataKey="mesNome"
                       stroke="hsl(var(--muted-foreground))"
@@ -341,7 +346,7 @@ export default function Index() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-bold">Gastos por Categoria</CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Distribuição percentual das despesas no mês
+              Distribuição percentual das despesas ({rotuloPeriodo.toLowerCase()})
             </p>
           </CardHeader>
           <CardContent className="pt-2">
@@ -352,7 +357,7 @@ export default function Index() {
                 <Layers className="size-10 text-muted-foreground/50 mb-2" />
                 <p className="font-semibold text-sm text-foreground">Nenhuma despesa no período</p>
                 <p className="text-xs mt-1 max-w-xs">
-                  Não há gastos registrados para o mês e conta selecionados.
+                  Não há gastos registrados para o período e conta selecionados.
                 </p>
               </div>
             ) : (
@@ -388,10 +393,10 @@ export default function Index() {
                   {/* Total no centro */}
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                     <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">
-                      Total
+                      {mostrarMedias ? 'Acumulado' : 'Total'}
                     </span>
                     <span className="text-xs font-bold text-foreground">
-                      {formatMoeda(despesasMes)}
+                      {formatMoeda(agregado.despesas)}
                     </span>
                   </div>
                 </div>
@@ -399,7 +404,10 @@ export default function Index() {
                 {/* Legenda Lateral com valores e percentuais */}
                 <div className="w-full sm:w-1/2 max-h-64 overflow-y-auto space-y-2 pr-1 text-xs">
                   {dadosCategorias.map((cat) => {
-                    const pct = despesasMes > 0 ? ((cat.value / despesasMes) * 100).toFixed(1) : '0'
+                    const pct =
+                      agregado.despesas > 0
+                        ? ((cat.value / agregado.despesas) * 100).toFixed(1)
+                        : '0'
                     return (
                       <div key={cat.name} className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">

@@ -1,22 +1,38 @@
 import { useState, useEffect, useMemo } from 'react'
 import {
   TrendingUp,
-  AlertTriangle,
   Repeat,
   CalendarDays,
   Sparkles,
   Loader2,
-  HelpCircle,
-  ArrowRight,
   ShieldCheck,
+  LineChart as LineChartIcon,
 } from 'lucide-react'
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Bar,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Legend,
+  CartesianGrid,
+} from 'recharts'
 import { toast } from 'sonner'
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 
 import { useFiltro } from '@/hooks/use-filtro'
 import { transacoesService, aiService, limitesService } from '@/services/api'
@@ -28,11 +44,13 @@ import {
   CategoriaTransacao,
 } from '@/types/models'
 import { formatMoeda, MESES_PT_BR } from '@/lib/format'
+import { calcularJanela, agregarTransacoes, tipoExibeMedias, rotuloPeriodo } from '@/lib/periodo'
+import { projetarFluxoFuturo, ItemCategoriaProjecao } from '@/lib/projecao-fluxo'
 
 export default function Analise() {
-  const { mes, ano } = useFiltro()
+  const { mes, ano, periodo } = useFiltro()
   const [loading, setLoading] = useState(true)
-  const [transacoesMes, setTransacoesMes] = useState<Transacao[]>([])
+  const [transacoesPeriodo, setTransacoesPeriodo] = useState<Transacao[]>([])
   const [todasTransacoes, setTodasTransacoes] = useState<Transacao[]>([])
 
   // Estado do Consultor de IA
@@ -44,15 +62,21 @@ export default function Analise() {
     document.title = 'Análise & Consultor de IA | FinPessoal'
   }, [])
 
+  // Janela do período selecionado (mensal usa mes/ano; demais usam hoje)
+  const janela = useMemo(() => calcularJanela(periodo, ano), [periodo, ano])
+
   const carregarDados = async () => {
     try {
       setLoading(true)
-      const [mesData, todasData, limitesData] = await Promise.all([
-        transacoesService.listar({ mes, ano }),
+      const [periodoData, todasData, limitesData] = await Promise.all([
+        transacoesService.listar({
+          dataInicio: janela.dataInicio,
+          dataFim: janela.dataFim,
+        }),
         transacoesService.listar(),
         limitesService.listar(),
       ])
-      setTransacoesMes(mesData)
+      setTransacoesPeriodo(periodoData)
       setTodasTransacoes(todasData)
       setLimites(limitesData || [])
     } catch (err: any) {
@@ -65,18 +89,31 @@ export default function Analise() {
 
   useEffect(() => {
     carregarDados()
-  }, [mes, ano])
+  }, [mes, ano, periodo])
 
-  // Cálculos de Top 5 Categorias do Mês
-  const totalDespesasMes = useMemo(() => {
-    return transacoesMes
+  // Cálculos do período selecionado
+  const totalDespesasPeriodo = useMemo(() => {
+    return transacoesPeriodo
       .filter((t) => t.tipo === 'despesa')
       .reduce((acc, t) => acc + Number(t.valor), 0)
-  }, [transacoesMes])
+  }, [transacoesPeriodo])
+
+  const totalReceitasPeriodo = useMemo(() => {
+    return transacoesPeriodo
+      .filter((t) => t.tipo === 'receita')
+      .reduce((acc, t) => acc + Number(t.valor), 0)
+  }, [transacoesPeriodo])
+
+  const agregado = useMemo(
+    () => agregarTransacoes(transacoesPeriodo, janela.meses || 1),
+    [transacoesPeriodo, janela],
+  )
+  const exibeMedias = tipoExibeMedias(periodo)
+  const rotulo = rotuloPeriodo(periodo)
 
   const top5Categorias = useMemo(() => {
     const mapa: Record<string, number> = {}
-    transacoesMes
+    transacoesPeriodo
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
         mapa[t.categoria] = (mapa[t.categoria] || 0) + Number(t.valor)
@@ -85,19 +122,19 @@ export default function Analise() {
     const lista = Object.entries(mapa).map(([cat, val]) => ({
       categoria: cat,
       valor: val,
-      percentual: totalDespesasMes > 0 ? (val / totalDespesasMes) * 100 : 0,
+      percentual: totalDespesasPeriodo > 0 ? (val / totalDespesasPeriodo) * 100 : 0,
     }))
 
     lista.sort((a, b) => b.valor - a.valor)
     return lista.slice(0, 5)
-  }, [transacoesMes, totalDespesasMes])
+  }, [transacoesPeriodo, totalDespesasPeriodo])
 
   const maiorValorCat = top5Categorias[0]?.valor || 1
 
   // Cálculos de Top 5 Estabelecimentos / Descrições
   const top5Estabelecimentos = useMemo(() => {
     const mapa: Record<string, { total: number; count: number }> = {}
-    transacoesMes
+    transacoesPeriodo
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
         const key = t.descricao.trim()
@@ -110,14 +147,14 @@ export default function Analise() {
       descricao: desc,
       total: item.total,
       ocorrencias: item.count,
-      percentual: totalDespesasMes > 0 ? (item.total / totalDespesasMes) * 100 : 0,
+      percentual: totalDespesasPeriodo > 0 ? (item.total / totalDespesasPeriodo) * 100 : 0,
     }))
 
     lista.sort((a, b) => b.total - a.total)
     return lista.slice(0, 5)
-  }, [transacoesMes, totalDespesasMes])
+  }, [transacoesPeriodo, totalDespesasPeriodo])
 
-  // Raio-X de Recorrências (3 ou mais lançamentos nos últimos 3 meses)
+  // Raio-X de Recorrências (descrições repetidas no histórico completo)
   const recorrencias = useMemo(() => {
     const mapa: Record<string, number[]> = {}
     todasTransacoes
@@ -174,10 +211,23 @@ export default function Analise() {
     }
   }, [todasTransacoes])
 
+  // Projeção de fluxo dos próximos 12 meses (variáveis + recorrentes + parcelas)
+  // e tabela comparativa por categoria: média mensal + projeções 6 e 12 meses
+  const { serie: projecaoMensal, porCategoria: projecaoCategorias } = useMemo(
+    () =>
+      projetarFluxoFuturo({
+        transacoes: transacoesPeriodo,
+        todasTransacoes,
+        mesesHistorico: janela.meses || 1,
+        mesesProjecao: 12,
+      }),
+    [transacoesPeriodo, todasTransacoes, janela],
+  )
+
   // Ação: Analisar Meus Gastos com IA
   const handleConsultarIA = async () => {
-    if (transacoesMes.length === 0) {
-      toast.error('Não há transações no mês selecionado para analisar.')
+    if (transacoesPeriodo.length === 0) {
+      toast.error('Não há transações no período selecionado para analisar.')
       return
     }
 
@@ -188,15 +238,11 @@ export default function Analise() {
 
       // Resumo estritamente agregado sem dados sensíveis
       const resumoAgregado = {
+        periodo: rotulo,
         mes_ano: `${mesNome}/${ano}`,
-        total_receitas: transacoesMes
-          .filter((t) => t.tipo === 'receita')
-          .reduce((a, b) => a + Number(b.valor), 0),
-        total_despesas: totalDespesasMes,
-        saldo:
-          transacoesMes
-            .filter((t) => t.tipo === 'receita')
-            .reduce((a, b) => a + Number(b.valor), 0) - totalDespesasMes,
+        total_receitas: totalReceitasPeriodo,
+        total_despesas: totalDespesasPeriodo,
+        saldo: totalReceitasPeriodo - totalDespesasPeriodo,
         categorias: top5Categorias.map((c) => ({
           categoria: c.categoria,
           total: c.valor,
@@ -260,6 +306,85 @@ export default function Analise() {
           )}
           {analisandoIA ? 'Analisando seus gastos…' : 'Analisar Meus Gastos com IA'}
         </Button>
+      </div>
+
+      {/* Cards: Acumulado + Média mensal do período selecionado */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Card className="rounded-2xl shadow-sm border bg-card">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Saldo — {rotulo}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <Skeleton className="h-7 w-2/3" />
+            ) : (
+              <div>
+                <span
+                  className={`text-xl font-extrabold tabular-nums ${
+                    agregado.saldo >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
+                  }`}
+                >
+                  {formatMoeda(agregado.saldo)}
+                </span>
+                {exibeMedias && (
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Média mensal: {formatMoeda(agregado.saldoMedia)}
+                  </p>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-2xl shadow-sm border bg-card">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Receitas — {rotulo}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <Skeleton className="h-7 w-2/3" />
+            ) : (
+              <div>
+                <span className="text-xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {formatMoeda(agregado.receitas)}
+                </span>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {exibeMedias
+                    ? `Acumulado — média mensal: ${formatMoeda(agregado.receitasMedia)}`
+                    : 'Entradas no período'}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-2xl shadow-sm border bg-card">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Despesas — {rotulo}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <Skeleton className="h-7 w-2/3" />
+            ) : (
+              <div>
+                <span className="text-xl font-extrabold tabular-nums text-rose-500">
+                  {formatMoeda(agregado.despesas)}
+                </span>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {exibeMedias
+                    ? `Acumulado — média mensal: ${formatMoeda(agregado.despesasMedia)}`
+                    : 'Saídas no período'}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       {/* Painel do Consultor de IA (Se gerado) */}
@@ -376,12 +501,198 @@ export default function Analise() {
         </Card>
       )}
 
+      {/* Projeção de Fluxo Futuro — Próximos 12 Meses */}
+      <Card className="rounded-2xl border shadow-sm bg-card">
+        <CardHeader className="pb-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <LineChartIcon className="size-4 text-sky-500" aria-hidden="true" />
+                Projeção de Fluxo Futuro — Próximos 12 Meses
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-1">
+                Média histórica de gastos variáveis + assinaturas recorrentes + parcelas futuras já
+                identificadas (com base em todo o histórico importado)
+              </p>
+            </div>
+            <Badge variant="secondary" className="text-[10px] font-semibold shrink-0">
+              Projeção estimada
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <Skeleton className="h-72 w-full rounded-xl" />
+          ) : (
+            <>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={projecaoMensal}
+                    margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="hsl(var(--border))"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="rotulo"
+                      stroke="hsl(var(--muted-foreground))"
+                      fontSize={11}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      stroke="hsl(var(--muted-foreground))"
+                      fontSize={11}
+                      tickLine={false}
+                      tickFormatter={(val) =>
+                        `R$${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`
+                      }
+                    />
+                    <Tooltip
+                      formatter={(val: any) => formatMoeda(Number(val))}
+                      contentStyle={{
+                        backgroundColor: 'hsl(var(--card))',
+                        borderColor: 'hsl(var(--border))',
+                        borderRadius: '0.75rem',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend
+                      wrapperStyle={{ fontSize: '11px' }}
+                      formatter={(value) => <span className="text-muted-foreground">{value}</span>}
+                    />
+                    <Bar
+                      dataKey="parcelas"
+                      name="Parcelas futuras"
+                      stackId="gastos"
+                      fill="#38BDF8"
+                      radius={[0, 0, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="recorrentes"
+                      name="Assinaturas recorrentes"
+                      stackId="gastos"
+                      fill="#A78BFA"
+                      radius={[0, 0, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="variaveis"
+                      name="Gastos variáveis"
+                      stackId="gastos"
+                      fill="#F43F5E"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="total"
+                      name="Total projetado"
+                      stroke="#10B981"
+                      strokeWidth={2}
+                      dot={false}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+              {projecaoMensal.every((p) => p.total === 0) && (
+                <p className="text-xs text-muted-foreground text-center mt-2">
+                  Sem histórico suficiente para projetar: importe extratos ou registre lançamentos
+                  para gerar a projeção.
+                </p>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Tabela comparativa por categoria: média + projeções */}
+      <Card className="rounded-2xl border shadow-sm bg-card">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base font-bold">Evolução por Categoria</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Média mensal do período selecionado e projeção do impacto acumulado em 6 e 12 meses —
+            recorrentes destacados
+          </p>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="space-y-3">
+              {[1, 2, 3].map((i) => (
+                <Skeleton key={i} className="h-9 w-full rounded-xl" />
+              ))}
+            </div>
+          ) : projecaoCategorias.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-6 text-center">
+              Nenhum gasto registrado no período selecionado.
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className="text-xs font-bold">Categoria</TableHead>
+                    <TableHead className="text-xs font-bold text-right">Média Mensal</TableHead>
+                    <TableHead className="text-xs font-bold text-right">
+                      Projeção Semestral (6m)
+                    </TableHead>
+                    <TableHead className="text-xs font-bold text-right">
+                      Projeção Anual (12m)
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {projecaoCategorias.map((c) => {
+                    const cor = CATEGORIAS_CORES[c.categoria as CategoriaTransacao] || '#10B981'
+                    return (
+                      <TableRow
+                        key={c.categoria}
+                        className={c.recorrente ? 'bg-emerald-500/5' : undefined}
+                      >
+                        <TableCell className="text-xs font-semibold">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="size-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: cor }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate max-w-[180px]">{c.categoria}</span>
+                            {c.recorrente && (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] px-1.5 py-0 gap-0.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
+                              >
+                                <Repeat className="size-2.5" aria-hidden="true" />
+                                Recorrente
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs text-right tabular-nums font-semibold">
+                          {formatMoeda(c.mediaMensal)}
+                        </TableCell>
+                        <TableCell className="text-xs text-right tabular-nums text-amber-600 dark:text-amber-400">
+                          {formatMoeda(c.projecaoSemestral)}
+                        </TableCell>
+                        <TableCell className="text-xs text-right tabular-nums text-rose-600 dark:text-rose-400 font-bold">
+                          {formatMoeda(c.projecaoAnual)}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Rankings: Top 5 Categorias & Top 5 Estabelecimentos */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Painel A: Top 5 Categorias */}
         <Card className="rounded-2xl border shadow-sm bg-card">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-bold">Top 5 Categorias do Mês</CardTitle>
+            <CardTitle className="text-base font-bold">Top 5 Categorias ({rotulo})</CardTitle>
             <p className="text-xs text-muted-foreground">
               Onde seu dinheiro mais foi alocado no período selecionado
             </p>
@@ -395,7 +706,7 @@ export default function Analise() {
               </div>
             ) : top5Categorias.length === 0 ? (
               <p className="text-xs text-muted-foreground py-6 text-center">
-                Nenhum gasto registrado neste mês.
+                Nenhum gasto registrado no período.
               </p>
             ) : (
               top5Categorias.map((item, idx) => {
@@ -508,14 +819,14 @@ export default function Analise() {
                       <div>
                         <p className="font-semibold text-foreground">{rec.descricao}</p>
                         <p className="text-[11px] text-muted-foreground">
-                          Presente em {rec.ocorrencias} meses analisados
+                          Presente em {rec.ocorrencias} lançamentos analisados
                         </p>
                       </div>
                       <div className="text-right">
                         <span className="font-bold text-foreground tabular-nums">
                           {formatMoeda(rec.mediaMensal)}
                         </span>
-                        <p className="text-[10px] text-muted-foreground">média/mês</p>
+                        <p className="text-[10px] text-muted-foreground">média/lançamento</p>
                       </div>
                     </div>
                   ))}

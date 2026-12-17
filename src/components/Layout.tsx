@@ -31,6 +31,7 @@ import {
 import { contasService } from '@/services/api'
 import { Conta } from '@/types/models'
 import { MESES_PT_BR } from '@/lib/format'
+import { OPCOES_PERIODO, TipoPeriodo } from '@/lib/periodo'
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -43,7 +44,7 @@ const navItems = [
 ]
 
 function TopbarFiltros() {
-  const { mes, setMes, ano, setAno, contaId, setContaId } = useFiltro()
+  const { mes, setMes, ano, setAno, contaId, setContaId, periodo, setPeriodo } = useFiltro()
   const [contas, setContas] = useState<Conta[]>([])
   const location = useLocation()
 
@@ -51,7 +52,9 @@ function TopbarFiltros() {
     contasService.listar().then(setContas).catch(console.error)
   }, [])
 
-  const exibeFiltroPeriodo = ['/', '/analise', '/orcamentos'].includes(location.pathname)
+  const pathname = location.pathname
+  const exibeFiltroPeriodo = ['/', '/analise', '/orcamentos'].includes(pathname)
+  const exibeSeletorPeriodo = pathname === '/' || pathname === '/analise'
 
   if (!exibeFiltroPeriodo) return null
 
@@ -60,42 +63,65 @@ function TopbarFiltros() {
 
   return (
     <div className="hidden lg:flex items-center gap-2">
-      {/* Seletor Mês */}
-      <Select value={String(mes)} onValueChange={(val) => setMes(Number(val))}>
-        <SelectTrigger
-          className="w-[125px] h-9 text-xs font-medium rounded-lg bg-card"
-          aria-label="Mês"
-        >
-          <SelectValue placeholder="Mês" />
-        </SelectTrigger>
-        <SelectContent>
-          {MESES_PT_BR.map((m) => (
-            <SelectItem key={m.valor} value={String(m.valor)}>
-              {m.nome}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {/* Seletor de Período (Dashboard e Análise): Mensal / Semestral / Anual / Todo o Período */}
+      {exibeSeletorPeriodo && (
+        <Select value={periodo} onValueChange={(val) => setPeriodo(val as TipoPeriodo)}>
+          <SelectTrigger
+            className="w-[170px] h-9 text-xs font-medium rounded-lg bg-card"
+            aria-label="Período"
+          >
+            <SelectValue placeholder="Período" />
+          </SelectTrigger>
+          <SelectContent>
+            {OPCOES_PERIODO.map((p) => (
+              <SelectItem key={p.valor} value={p.valor}>
+                {p.rotulo}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
 
-      {/* Seletor Ano */}
-      <Select value={String(ano)} onValueChange={(val) => setAno(Number(val))}>
-        <SelectTrigger
-          className="w-[90px] h-9 text-xs font-medium rounded-lg bg-card"
-          aria-label="Ano"
-        >
-          <SelectValue placeholder="Ano" />
-        </SelectTrigger>
-        <SelectContent>
-          {anos.map((a) => (
-            <SelectItem key={a} value={String(a)}>
-              {a}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {/* Seletor Mês (visível apenas no período mensal) */}
+      {periodo === 'mensal' && (
+        <Select value={String(mes)} onValueChange={(val) => setMes(Number(val))}>
+          <SelectTrigger
+            className="w-[125px] h-9 text-xs font-medium rounded-lg bg-card"
+            aria-label="Mês"
+          >
+            <SelectValue placeholder="Mês" />
+          </SelectTrigger>
+          <SelectContent>
+            {MESES_PT_BR.map((m) => (
+              <SelectItem key={m.valor} value={String(m.valor)}>
+                {m.nome}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
+      {/* Seletor Ano (visível apenas no período mensal) */}
+      {periodo === 'mensal' && (
+        <Select value={String(ano)} onValueChange={(val) => setAno(Number(val))}>
+          <SelectTrigger
+            className="w-[90px] h-9 text-xs font-medium rounded-lg bg-card"
+            aria-label="Ano"
+          >
+            <SelectValue placeholder="Ano" />
+          </SelectTrigger>
+          <SelectContent>
+            {anos.map((a) => (
+              <SelectItem key={a} value={String(a)}>
+                {a}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
 
       {/* Seletor Conta */}
-      {location.pathname === '/' && (
+      {pathname === '/' && (
         <Select value={contaId} onValueChange={setContaId}>
           <SelectTrigger
             className="w-[160px] h-9 text-xs font-medium rounded-lg bg-card"

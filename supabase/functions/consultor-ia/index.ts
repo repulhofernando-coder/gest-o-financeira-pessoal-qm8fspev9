@@ -197,6 +197,8 @@ ${JSON.stringify(resumo, null, 2)}`
             generationConfig: {
               responseMimeType: 'application/json',
               temperature: 0.2,
+              thinkingConfig: { thinkingBudget: 0 },
+              maxOutputTokens: 8192,
             },
           }),
         },

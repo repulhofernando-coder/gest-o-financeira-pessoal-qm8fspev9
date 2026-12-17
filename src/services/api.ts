@@ -110,6 +110,8 @@ export const transacoesService = {
     tipo?: string
     categoria?: string
     status?: string
+    dataInicio?: string | null // YYYY-MM-DD — janela explícita (uso pelo seletor de período)
+    dataFim?: string | null
   }): Promise<Transacao[]> {
     let query = db
       .from('transacoes')
@@ -117,7 +119,11 @@ export const transacoesService = {
       .order('data', { ascending: false })
       .order('created_at', { ascending: false })
 
-    if (filtros?.mes && filtros?.ano) {
+    if (filtros?.dataInicio !== undefined || filtros?.dataFim !== undefined) {
+      // Janela explícita (seletor de período). dataInicio null = todo o histórico.
+      if (filtros?.dataInicio) query = query.gte('data', filtros.dataInicio)
+      if (filtros?.dataFim) query = query.lte('data', filtros.dataFim)
+    } else if (filtros?.mes && filtros?.ano) {
       const mesStr = String(filtros.mes).padStart(2, '0')
       const inicio = `${filtros.ano}-${mesStr}-01`
       const ultimoDia = new Date(filtros.ano, filtros.mes, 0).getDate()

@@ -246,8 +246,11 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       // é convertido para bytes (Uint8Array) ANTES do retry: o mesmo buffer é
       // reutilizado em todas as tentativas, sem novas cópias do payload.
       const textoJson = JSON.stringify(`${systemPrompt}\n\n${userPrompt}`)
+      // generationConfig para leitura de PDF/inlineData sem resposta vazia:
+      // thinkingBudget 0 desliga o raciocínio interno (antes a resposta saía
+      // inteira em partes "thought"), teto de 8192 tokens de saída e JSON puro.
       const geracao =
-        '{"generationConfig":{"responseMimeType":"application/json","temperature":0.1}}'
+        '{"generationConfig":{"responseMimeType":"application/json","temperature":0.1,"thinkingConfig":{"thinkingBudget":0},"maxOutputTokens":8192}}'
       const corpoPdf =
         '{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"application/pdf","data":"' +
         pdf_base64 +
