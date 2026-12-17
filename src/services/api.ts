@@ -1,0 +1,331 @@
+import { supabase } from '@/lib/supabase/client'
+import {
+  Conta,
+  Transacao,
+  Investimento,
+  Orcamento,
+  RegraCategorizacao,
+  PlanoConsultorIA,
+} from '@/types/models'
+
+// Cast helper to bypass strict empty Database generic without modifying types.ts
+const db = supabase as any
+
+export const contasService = {
+  async listar(): Promise<Conta[]> {
+    const { data, error } = await db.from('contas').select('*').order('nome', { ascending: true })
+    if (error) throw error
+    return (data as Conta[]) || []
+  },
+
+  async criar(conta: { nome: string; instituicao: string; tipo: string }): Promise<Conta> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+
+    const { data, error } = await db
+      .from('contas')
+      .insert({
+        user_id: user.id,
+        nome: conta.nome,
+        instituicao: conta.instituicao,
+        tipo: conta.tipo,
+      })
+      .select()
+      .single()
+
+    if (error) throw error
+    return data as Conta
+  },
+
+  async excluir(id: string): Promise<void> {
+    const { error } = await db.from('contas').delete().eq('id', id)
+    if (error) throw error
+  },
+}
+
+export const transacoesService = {
+  async listar(filtros?: {
+    mes?: number
+    ano?: number
+    contaId?: string
+    tipo?: string
+    categoria?: string
+    status?: string
+  }): Promise<Transacao[]> {
+    let query = db
+      .from('transacoes')
+      .select('*, contas (*)')
+      .order('data', { ascending: false })
+      .order('created_at', { ascending: false })
+
+    if (filtros?.mes && filtros?.ano) {
+      const mesStr = String(filtros.mes).padStart(2, '0')
+      const inicio = `${filtros.ano}-${mesStr}-01`
+      const ultimoDia = new Date(filtros.ano, filtros.mes, 0).getDate()
+      const fim = `${filtros.ano}-${mesStr}-${String(ultimoDia).padStart(2, '0')}`
+      query = query.gte('data', inicio).lte('data', fim)
+    }
+
+    if (filtros?.contaId && filtros.contaId !== 'todas') {
+      query = query.eq('conta_id', filtros.contaId)
+    }
+
+    if (filtros?.tipo && filtros.tipo !== 'todos') {
+      query = query.eq('tipo', filtros.tipo)
+    }
+
+    if (filtros?.categoria && filtros.categoria !== 'todas') {
+      query = query.eq('categoria', filtros.categoria)
+    }
+
+    if (filtros?.status && filtros.status !== 'todos') {
+      query = query.eq('status', filtros.status)
+    }
+
+    const { data, error } = await query
+    if (error) throw error
+    return (data as Transacao[]) || []
+  },
+
+  async criar(
+    transacao: Omit<Transacao, 'id' | 'user_id' | 'created_at' | 'contas'>,
+  ): Promise<Transacao> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+
+    const { data, error } = await db
+      .from('transacoes')
+      .insert({
+        user_id: user.id,
+        ...transacao,
+      })
+      .select('*, contas (*)')
+      .single()
+
+    if (error) throw error
+    return data as Transacao
+  },
+
+  async criarLote(
+    transacoes: Array<Omit<Transacao, 'id' | 'user_id' | 'created_at' | 'contas'>>,
+  ): Promise<number> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+
+    const payload = transacoes.map((t) => ({
+      user_id: user.id,
+      ...t,
+    }))
+
+    const { data, error } = await db.from('transacoes').insert(payload).select('id')
+
+    if (error) throw error
+    return data?.length || 0
+  },
+
+  async atualizar(id: string, transacao: Partial<Transacao>): Promise<Transacao> {
+    const { contas, ...updateData } = transacao
+    const { data, error } = await db
+      .from('transacoes')
+      .update(updateData)
+      .eq('id', id)
+      .select('*, contas (*)')
+      .single()
+
+    if (error) throw error
+    return data as Transacao
+  },
+
+  async excluir(id: string): Promise<void> {
+    const { error } = await db.from('transacoes').delete().eq('id', id)
+    if (error) throw error
+  },
+}
+
+export const regrasService = {
+  async listar(): Promise<RegraCategorizacao[]> {
+    const { data, error } = await db
+      .from('regras_categorizacao')
+      .select('*')
+      .order('descricao', { ascending: true })
+    if (error) throw error
+    return (data as RegraCategorizacao[]) || []
+  },
+
+  async salvarRegra(descricao: string, categoria: string): Promise<void> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) return
+
+    const descLimpa = descricao.trim()
+    if (!descLimpa || !categoria) return
+
+    await db.from('regras_categorizacao').upsert(
+      {
+        user_id: user.id,
+        descricao: descLimpa,
+        categoria: categoria.trim(),
+      },
+      { onConflict: 'user_id,descricao' },
+    )
+  },
+}
+
+export const investimentosService = {
+  async listar(): Promise<Investimento[]> {
+    const { data, error } = await db
+      .from('investimentos')
+      .select('*')
+      .order('data_aplicacao', { ascending: false })
+    if (error) throw error
+    return (data as Investimento[]) || []
+  },
+
+  async criar(
+    investimento: Omit<Investimento, 'id' | 'user_id' | 'created_at'>,
+  ): Promise<Investimento> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+
+    const { data, error } = await db
+      .from('investimentos')
+      .insert({
+        user_id: user.id,
+        ...investimento,
+      })
+      .select()
+      .single()
+
+    if (error) throw error
+    return data as Investimento
+  },
+
+  async atualizar(id: string, investimento: Partial<Investimento>): Promise<Investimento> {
+    const { data, error } = await db
+      .from('investimentos')
+      .update(investimento)
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) throw error
+    return data as Investimento
+  },
+
+  async excluir(id: string): Promise<void> {
+    const { error } = await db.from('investimentos').delete().eq('id', id)
+    if (error) throw error
+  },
+}
+
+export const orcamentosService = {
+  async listar(mes: number, ano: number): Promise<Orcamento[]> {
+    const { data, error } = await db
+      .from('orcamentos')
+      .select('*')
+      .eq('mes', mes)
+      .eq('ano', ano)
+      .order('categoria', { ascending: true })
+    if (error) throw error
+    return (data as Orcamento[]) || []
+  },
+
+  async upsert(categoria: string, mes: number, ano: number, limite: number): Promise<Orcamento> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) throw new Error('Usuário não autenticado')
+
+    const { data, error } = await db
+      .from('orcamentos')
+      .upsert(
+        {
+          user_id: user.id,
+          categoria,
+          mes,
+          ano,
+          limite,
+        },
+        { onConflict: 'user_id,categoria,mes,ano' },
+      )
+      .select()
+      .single()
+
+    if (error) throw error
+    return data as Orcamento
+  },
+
+  async excluir(id: string): Promise<void> {
+    const { error } = await db.from('orcamentos').delete().eq('id', id)
+    if (error) throw error
+  },
+}
+
+export const configuracoesService = {
+  async carregar(): Promise<{ provedor_ia: 'openai' | 'gemini'; has_key: boolean }> {
+    const { data, error } = await db
+      .from('configuracoes')
+      .select('provedor_ia, api_key')
+      .maybeSingle()
+
+    if (error) throw error
+    const config = data as any
+    return {
+      provedor_ia: (config?.provedor_ia as 'openai' | 'gemini') || 'gemini',
+      has_key: Boolean(config?.api_key && config.api_key.trim().length > 0),
+    }
+  },
+
+  async salvar(provedor: 'openai' | 'gemini', apiKey?: string): Promise<void> {
+    const secret = 'finpessoal_secret_encryption_key_2025_safe'
+    const { error } = await db.rpc('salvar_configuracao_ia', {
+      p_provedor: provedor,
+      p_api_key: apiKey || '',
+      p_encryption_secret: secret,
+    })
+    if (error) throw error
+  },
+}
+
+export const aiService = {
+  async analisarExtrato(params: {
+    texto: string
+    banco: string
+    tipo_documento: string
+  }): Promise<{ lancamentos: any[] }> {
+    const { data, error } = await db.functions.invoke('analisar-extrato', {
+      body: params,
+    })
+
+    if (error) {
+      throw new Error(error.message || 'Erro ao comunicar com a IA para analisar extrato')
+    }
+    if (data?.error) {
+      throw new Error(data.error)
+    }
+    return data
+  },
+
+  async consultarIA(resumo: any): Promise<{ plano: PlanoConsultorIA }> {
+    const { data, error } = await db.functions.invoke('consultor-ia', {
+      body: { resumo },
+    })
+
+    if (error) {
+      throw new Error(error.message || 'Erro ao comunicar com o Consultor de IA')
+    }
+    if (data?.error) {
+      throw new Error(data.error)
+    }
+    return data
+  },
+}

@@ -1,0 +1,146 @@
+/* Global styles - Theme, font, utilities, animations and global components */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    /* Modo Claro: fundo #F6F8FB, cards #FFFFFF, borda #E2E8F0, texto #0F172A/#64748B */
+    --background: 216 33% 97.5%; /* #F6F8FB */
+    --foreground: 222.2 47% 11%; /* #0F172A */
+
+    --card: 0 0% 100%; /* #FFFFFF */
+    --card-foreground: 222.2 47% 11%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 47% 11%;
+
+    --primary: 160 84% 39%; /* #10B981 Esmeralda */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 199 89% 48%; /* #0EA5E9 Céu */
+    --secondary-foreground: 0 0% 100%;
+
+    --muted: 214 32% 91%;
+    --muted-foreground: 215.4 16.3% 46.9%; /* #64748B */
+
+    --accent: 152 76% 96%; /* #ECFDF5 */
+    --accent-foreground: 160 84% 28%;
+
+    --destructive: 347 87% 60%; /* #F43F5E Despesa */
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 214 32% 91%; /* #E2E8F0 */
+    --input: 214 32% 91%;
+    --ring: 160 84% 39%;
+
+    --radius: 1rem; /* 16px */
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222.2 47% 11%;
+    --sidebar-primary: 160 84% 39%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 152 76% 96%;
+    --sidebar-accent-foreground: 160 84% 28%;
+    --sidebar-border: 214 32% 91%;
+    --sidebar-ring: 160 84% 39%;
+
+    --chart-1: 160 84% 39%;
+    --chart-2: 199 89% 48%;
+    --chart-3: 347 87% 60%;
+    --chart-4: 38 92% 50%;
+    --chart-5: 258 90% 66%;
+  }
+
+  .dark {
+    color-scheme: dark;
+    /* Modo Escuro: fundo #0B1220, cards #121A2C, borda #1E293B, texto #F1F5F9/#94A3B8 */
+    --background: 220 48% 8%; /* #0B1220 */
+    --foreground: 210 40% 96%; /* #F1F5F9 */
+
+    --card: 220 42% 12%; /* #121A2C */
+    --card-foreground: 210 40% 96%;
+
+    --popover: 220 42% 12%;
+    --popover-foreground: 210 40% 96%;
+
+    --primary: 160 84% 39%; /* #10B981 */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 199 89% 48%; /* #0EA5E9 */
+    --secondary-foreground: 0 0% 100%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%; /* #94A3B8 */
+
+    --accent: 160 84% 16%;
+    --accent-foreground: 152 76% 80%;
+
+    --destructive: 347 87% 60%; /* #F43F5E */
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 217.2 32.6% 17.5%; /* #1E293B */
+    --input: 217.2 32.6% 17.5%;
+    --ring: 160 84% 39%;
+
+    --sidebar-background: 218 46% 10%; /* #0E1626 */
+    --sidebar-foreground: 210 40% 96%;
+    --sidebar-primary: 160 84% 39%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 160 84% 16%;
+    --sidebar-accent-foreground: 152 76% 80%;
+    --sidebar-border: 217.2 32.6% 17.5%;
+    --sidebar-ring: 160 84% 39%;
+
+    --chart-1: 160 84% 45%;
+    --chart-2: 199 89% 55%;
+    --chart-3: 347 87% 65%;
+    --chart-4: 38 92% 55%;
+    --chart-5: 258 90% 70%;
+  }
+
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family:
+      'Inter',
+      system-ui,
+      -apple-system,
+      sans-serif;
+  }
+
+  /* NEVER REMOVE THIS */
+  section[aria-label='Notifications alt+T'] {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin {
+    animation-duration: 1.5s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
