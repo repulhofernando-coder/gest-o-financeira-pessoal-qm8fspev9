@@ -8,6 +8,27 @@ interface ExtratoRequest {
   tipo_documento: 'conta_corrente' | 'cartao_credito' | string
 }
 
+// Resposta padronizada de falha de negócio/provedor: sempre 200 + JSON {erro}
+// para o frontend exibir mensagem amigável (status não-2xx fica só p/ auth).
+function jsonErro(mensagem: string, extras: Record<string, unknown> = {}): Response {
+  return new Response(JSON.stringify({ erro: mensagem, error: mensagem, ...extras }), {
+    status: 200,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  })
+}
+
+// Extrai a mensagem legível do corpo de erro do provedor (OpenAI/Gemini)
+function resumirErroProvedor(errText: string): string {
+  try {
+    const parsed = JSON.parse(errText)
+    const msg = parsed?.error?.message || parsed?.message || parsed?.error?.status
+    if (msg) return String(msg)
+  } catch {
+    /* corpo não-JSON: usa trecho bruto */
+  }
+  return errText.slice(0, 200)
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -46,10 +67,7 @@ Deno.serve(async (req: Request) => {
     const { texto, banco, tipo_documento } = body
 
     if (!texto || texto.trim().length === 0) {
-      return new Response(
-        JSON.stringify({ error: 'Nenhum texto de extrato foi fornecido para análise.' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      )
+      return jsonErro('Nenhum texto de extrato foi fornecido para análise.')
     }
 
     const anoCorrente = new Date().getFullYear()
@@ -62,10 +80,10 @@ Deno.serve(async (req: Request) => {
 
     if (configError) {
       console.error('Erro ao ler configuracao:', configError)
-      return new Response(
-        JSON.stringify({ error: 'Erro ao verificar configuração de IA do usuário.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      )
+      const msg = configError?.message?.includes('Acesso negado')
+        ? 'Sessão inválida. Faça login novamente para analisar extratos.'
+        : 'Erro ao verificar configuração de IA do usuário. Tente novamente em instantes.'
+      return jsonErro(msg, { needsConfig: false })
     }
 
     const userConfig = Array.isArray(configData) ? configData[0] : configData
@@ -73,13 +91,9 @@ Deno.serve(async (req: Request) => {
     const apiKey = userConfig?.api_key
 
     if (!apiKey || apiKey.trim() === '') {
-      return new Response(
-        JSON.stringify({
-          error:
-            'Configure sua API Key em Configurações para analisar extratos com Inteligência Artificial.',
-          needsConfig: true,
-        }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      return jsonErro(
+        'Configure sua API Key em Configurações para analisar extratos com Inteligência Artificial.',
+        { needsConfig: true },
       )
     }
 
@@ -176,9 +190,8 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       if (!response.ok) {
         const errText = await response.text()
         console.error('OpenAI error:', errText)
-        return new Response(
-          JSON.stringify({ error: `Erro na chamada da OpenAI: ${response.statusText}` }),
-          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        return jsonErro(
+          `Erro na chamada da OpenAI (código ${response.status}). Verifique se a API Key da OpenAI é válida ou troque de provedor em Configurações. Detalhe: ${resumirErroProvedor(errText)}`,
         )
       }
 
@@ -207,9 +220,8 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
       if (!response.ok) {
         const errText = await response.text()
         console.error('Gemini error:', errText)
-        return new Response(
-          JSON.stringify({ error: `Erro na chamada do Google Gemini: ${response.statusText}` }),
-          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        return jsonErro(
+          `Erro na chamada do Google Gemini (código ${response.status}). Verifique se a API Key do Gemini é válida ou troque de provedor em Configurações. Detalhe: ${resumirErroProvedor(errText)}`,
         )
       }
 
@@ -229,10 +241,12 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
     } catch {
       // attempt regex extraction if json markdown wrap exists
       const match = rawOutput.match(/\{[\s\S]*\}/)
-      if (match) {
-        parsed = JSON.parse(match[0])
-      } else {
-        throw new Error('Formato de resposta inválido da IA')
+      try {
+        parsed = match ? JSON.parse(match[0]) : {}
+      } catch {
+        return jsonErro(
+          'A IA retornou uma resposta em formato inesperado. Tente analisar o extrato novamente; se persistir, troque de provedor em Configurações.',
+        )
       }
     }
 
@@ -286,9 +300,6 @@ Retorne EXATAMENTE e APENAS um objeto JSON neste formato:
     )
   } catch (error: any) {
     console.error('Erro na edge function analisar-extrato:', error)
-    return new Response(
-      JSON.stringify({ error: error?.message || 'Erro interno ao processar extrato.' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-    )
+    return jsonErro(error?.message || 'Erro interno ao processar extrato.')
   }
 })

@@ -65,6 +65,7 @@ export type Database = {
           id: string
           instituicao: string
           nome: string
+          saldo_real: number | null
           tipo: string
           user_id: string
         }
@@ -74,6 +75,7 @@ export type Database = {
           id?: string
           instituicao: string
           nome: string
+          saldo_real?: number | null
           tipo: string
           user_id: string
         }
@@ -82,6 +84,7 @@ export type Database = {
           id?: string
           instituicao?: string
           nome?: string
+          saldo_real?: number | null
           tipo?: string
           user_id?: string
         }
@@ -127,6 +130,37 @@ export type Database = {
           user_id?: string
           valor_aplicado?: number
           valor_atual?: number
+        }
+        Relationships: []
+      }
+      limites_credito: {
+        Row: {
+          atualizado_em: string
+          created_at: string
+          id: string
+          limite_total: number
+          limite_utilizado: number
+          produto: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          atualizado_em?: string
+          created_at?: string
+          id?: string
+          limite_total?: number
+          limite_utilizado?: number
+          produto: string
+          user_id: string
+        }
+        Update: {
+          atualizado_em?: string
+          created_at?: string
+          id?: string
+          limite_total?: number
+          limite_utilizado?: number
+          produto?: string
+          user_id?: string
         }
         Relationships: []
       }

@@ -364,10 +364,33 @@ export const aiService = {
     })
 
     if (error) {
-      throw new Error(error.message || 'Erro ao comunicar com a IA para analisar extrato')
+      // Erro não-2xx da edge function: o corpo traz a mensagem amigável
+      // em português (campo `erro`/`error`) — extraí-la em vez de mostrar
+      // a falha genérica "Edge Function returned a non-2xx status code".
+      const ctx = (error as any)?.context
+      let msgCorpo: string | undefined
+      if (ctx && typeof ctx.json === 'function') {
+        try {
+          const corpo = await ctx.json()
+          msgCorpo = corpo?.erro || corpo?.error || corpo?.message
+        } catch {
+          /* corpo indisponível */
+        }
+      } else if (typeof ctx === 'object' && ctx !== null) {
+        msgCorpo = ctx.erro || ctx.error || ctx.message
+      }
+      const msg =
+        msgCorpo ||
+        (typeof error.message === 'string' &&
+        !error.message.includes('non-2xx') &&
+        error.message !== 'An error occurred in a ServerFunctionsModule'
+          ? error.message
+          : undefined) ||
+        'Erro ao comunicar com a IA para analisar extrato. Tente novamente ou troque de provedor em Configurações.'
+      throw new Error(msg)
     }
-    if (data?.error) {
-      throw new Error(data.error)
+    if (data?.erro || data?.error) {
+      throw new Error(data.erro || data.error)
     }
     return data
   },
